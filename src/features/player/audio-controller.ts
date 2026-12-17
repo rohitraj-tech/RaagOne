@@ -1,0 +1,527 @@
+import type {
+  AudioSource,
+  PlaybackIssue,
+  PlaybackState,
+  PlaybackStorage,
+  Repeat,
+  Track,
+} from './model';
+import { shuffleOrder } from './playback-order';
+
+const HAVE_METADATA = 1;
+const HAVE_FUTURE_DATA = 3;
+const SAVE_INTERVAL_MS = 5_000;
+
+interface ControllerOptions {
+  resolveSource(track: Track): Promise<AudioSource | null>;
+  storage: PlaybackStorage;
+  random?: () => number;
+  now?: () => number;
+}
+
+export class AudioController {
+  private state: PlaybackState;
+  private readonly listeners = new Set<() => void>();
+  private readonly events = new AbortController();
+  private source: AudioSource | null = null;
+  private sourceVersion = 0;
+  private playVersion = 0;
+  private wantsPlayback = false;
+  private pendingPlay = false;
+  private pendingSeek: number | null = null;
+  private lastSave = 0;
+  private disposed = false;
+
+  constructor(
+    private readonly audio: HTMLAudioElement,
+    private readonly options: ControllerOptions,
+  ) {
+    audio.preload = 'metadata';
+    this.state = {
+      queue: [],
+      order: [],
+      currentId: null,
+      position: 0,
+      volume: audio.volume,
+      shuffle: false,
+      repeat: 'off',
+      phase: 'idle',
+      issue: null,
+      duration: null,
+      seekable: false,
+      storageWarning: false,
+      playRequested: false,
+    };
+
+    const { signal } = this.events;
+    for (const event of [
+      'loadedmetadata',
+      'durationchange',
+      'progress',
+      'seeked',
+      'timeupdate',
+    ]) {
+      audio.addEventListener(event, this.onTimeline, { signal });
+    }
+    for (const event of ['canplay', 'playing', 'waiting', 'stalled', 'pause']) {
+      audio.addEventListener(event, this.onTransport, { signal });
+    }
+    audio.addEventListener('ended', this.onEnded, { signal });
+    audio.addEventListener('error', this.onError, { signal });
+    audio.addEventListener('volumechange', this.onVolumeChange, { signal });
+  }
+
+  getSnapshot = (): PlaybackState => this.state;
+
+  subscribe = (listener: () => void): (() => void) => {
+    if (this.disposed) return () => {};
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  async restore(): Promise<void> {
+    const version = this.sourceVersion;
+    try {
+      const session = await this.options.storage.restore();
+      if (this.disposed || version !== this.sourceVersion || !session) return;
+
+      this.audio.volume = session.volume;
+      const track = session.queue.find(({ id }) => id === session.currentId);
+      this.update(session);
+      if (track) await this.loadTrack(track, false, session.position);
+    } catch {
+      this.reportStorageWarning();
+    }
+  }
+
+  enqueue(tracks: readonly Track[]): void {
+    if (this.disposed || tracks.length === 0) return;
+
+    const seen = new Set(this.state.queue.map(({ id }) => id));
+    const additions = tracks.filter(({ id }) => {
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    const first = additions[0];
+    if (!first) return;
+
+    const ids = additions.map(({ id }) => id);
+    this.update({
+      queue: [...this.state.queue, ...additions],
+      order: [
+        ...this.state.order,
+        ...(this.state.shuffle ? this.shuffled(ids) : ids),
+      ],
+    });
+
+    if (this.state.currentId === null) {
+      void this.loadTrack(first, false);
+    } else {
+      this.flush();
+    }
+  }
+
+  select(id: string): void {
+    if (this.disposed) return;
+    const track = this.state.queue.find((entry) => entry.id === id);
+    if (!track) return;
+
+    if (id === this.state.currentId) {
+      this.play();
+    } else {
+      void this.loadTrack(track, true);
+    }
+  }
+
+  play(): void {
+    if (this.disposed || this.state.currentId === null) return;
+    this.wantsPlayback = true;
+
+    if (!this.source) {
+      if (this.state.phase === 'loading') {
+        this.update({});
+        return;
+      }
+      const track = this.state.queue.find(
+        ({ id }) => id === this.state.currentId,
+      );
+      if (track) void this.loadTrack(track, true, this.state.position);
+      return;
+    }
+    if (this.audio.error || this.state.phase === 'error') {
+      const track = this.state.queue.find(
+        ({ id }) => id === this.state.currentId,
+      );
+      if (track) void this.loadTrack(track, true, this.state.position);
+      return;
+    }
+    this.startPlayback();
+  }
+
+  pause(): void {
+    if (this.disposed || this.state.currentId === null) return;
+    this.cancelPlay();
+    this.audio.pause();
+    const { phase } = this.state;
+    const keepPhase =
+      phase === 'error' ||
+      phase === 'ended' ||
+      (phase === 'loading' && !this.source);
+    this.update({ phase: keepPhase ? phase : 'paused' });
+    this.flush();
+  }
+
+  next(): void {
+    this.skip(1);
+  }
+
+  previous(): void {
+    this.skip(-1);
+  }
+
+  seek(seconds: number): void {
+    if (this.disposed || !Number.isFinite(seconds) || !this.matchesSource())
+      return;
+    if (!this.seekTo(seconds)) return;
+
+    this.pendingSeek = null;
+    const phase = this.state.phase === 'ended' ? 'paused' : this.state.phase;
+    this.update({ position: this.audio.currentTime, phase });
+    this.flush();
+  }
+
+  setVolume(volume: number): void {
+    if (this.disposed || !Number.isFinite(volume)) return;
+    this.audio.volume = Math.max(0, Math.min(1, volume));
+    this.onVolumeChange();
+  }
+
+  setRepeat(repeat: Repeat): void {
+    if (this.disposed) return;
+    this.update({ repeat });
+    this.flush();
+  }
+
+  setShuffle(shuffle: boolean): void {
+    if (this.disposed || shuffle === this.state.shuffle) return;
+    const ids = this.state.queue.map(({ id }) => id);
+    const current = this.state.currentId;
+    const order =
+      shuffle && current !== null
+        ? [current, ...this.shuffled(ids.filter((id) => id !== current))]
+        : shuffle
+          ? this.shuffled(ids)
+          : ids;
+
+    this.update({ shuffle, order });
+    this.flush();
+  }
+
+  reportStorageWarning(): void {
+    if (!this.disposed && !this.state.storageWarning)
+      this.update({ storageWarning: true });
+  }
+
+  flush = (): void => {
+    if (this.disposed || this.state.currentId === null) return;
+    const { queue, order, currentId, volume, shuffle, repeat } = this.state;
+    const position = this.readPosition();
+    this.lastSave = (this.options.now ?? Date.now)();
+    void this.options.storage
+      .save({ queue, order, currentId, position, volume, shuffle, repeat })
+      .catch(() => this.reportStorageWarning());
+  };
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.flush();
+    this.disposed = true;
+    this.sourceVersion += 1;
+    this.cancelPlay();
+    this.events.abort();
+    this.releaseSource();
+    this.listeners.clear();
+  }
+
+  private async loadTrack(
+    track: Track,
+    play: boolean,
+    position = 0,
+  ): Promise<void> {
+    const version = ++this.sourceVersion;
+    this.cancelPlay();
+    this.releaseSource();
+    this.wantsPlayback = play;
+    this.pendingSeek = position > 0 ? position : null;
+    this.update({
+      currentId: track.id,
+      phase: 'loading',
+      issue: null,
+      position,
+      duration: null,
+      seekable: false,
+    });
+    this.flush();
+
+    try {
+      const source = await this.options.resolveSource(track);
+      // Source lookups can finish after a newer selection or disposal.
+      if (version !== this.sourceVersion) {
+        source?.release();
+        return;
+      }
+      if (!source) {
+        this.fail('missing');
+        return;
+      }
+
+      this.source = source;
+      this.audio.src = source.url;
+      this.audio.load();
+      if (this.wantsPlayback) this.startPlayback();
+    } catch {
+      if (version === this.sourceVersion) this.fail('unavailable');
+    }
+  }
+
+  private releaseSource(): void {
+    const source = this.source;
+    this.source = null;
+    this.audio.pause();
+    // Reset pending media tasks and play promises before revoking the old URL.
+    this.audio.removeAttribute('src');
+    this.audio.load();
+    source?.release();
+  }
+
+  private startPlayback(): void {
+    if (this.pendingPlay || !this.wantsPlayback) return;
+    const attempt = ++this.playVersion;
+    this.pendingPlay = true;
+    this.update({
+      phase:
+        this.audio.readyState >= HAVE_FUTURE_DATA ? 'loading' : 'buffering',
+      issue: null,
+    });
+    // Call play synchronously for an already selected source to preserve user activation.
+    void this.audio
+      .play()
+      .then(() => {
+        if (attempt !== this.playVersion) return;
+        this.pendingPlay = false;
+        this.onTransport();
+      })
+      .catch((error: unknown) => {
+        if (attempt !== this.playVersion) return;
+        this.pendingPlay = false;
+        const name = error instanceof Error ? error.name : '';
+        if (name === 'NotAllowedError') {
+          this.cancelPlay();
+          this.update({ phase: 'paused', issue: 'autoplay' });
+        } else if (name === 'AbortError') {
+          this.cancelPlay();
+          this.update({ phase: 'paused' });
+        } else if (this.audio.error) {
+          this.onError();
+        } else {
+          this.fail(
+            name === 'NotSupportedError' ? 'unsupported' : 'unavailable',
+          );
+        }
+      });
+  }
+
+  private cancelPlay(): void {
+    this.playVersion += 1;
+    this.wantsPlayback = false;
+    this.pendingPlay = false;
+  }
+
+  private skip(direction: 1 | -1, automatic = false): void {
+    if (this.disposed) return;
+    const { currentId, order, repeat, queue } = this.state;
+    if (currentId === null) return;
+
+    const currentIndex = order.indexOf(currentId);
+    const index = currentIndex + direction;
+    const target =
+      order[index] ??
+      (repeat === 'all'
+        ? order[direction === 1 ? 0 : order.length - 1]
+        : undefined);
+    const track = queue.find(({ id }) => id === target);
+    if (track) {
+      if (
+        track.id === currentId &&
+        this.state.phase !== 'error' &&
+        this.state.phase !== 'loading' &&
+        this.matchesSource()
+      ) {
+        this.seek(0);
+        if (automatic || this.wantsPlayback) this.play();
+      } else {
+        void this.loadTrack(track, automatic || this.wantsPlayback);
+      }
+    } else if (automatic) {
+      this.cancelPlay();
+      this.update({ phase: 'ended', position: this.audio.currentTime });
+      this.flush();
+    }
+  }
+
+  private onEnded = (): void => {
+    if (
+      !this.matchesSource() ||
+      !this.audio.ended ||
+      !this.wantsPlayback ||
+      this.state.phase === 'error'
+    )
+      return;
+    if (this.state.repeat === 'one') {
+      const track = this.state.queue.find(
+        ({ id }) => id === this.state.currentId,
+      );
+      if (track) void this.loadTrack(track, true);
+    } else {
+      this.skip(1, true);
+    }
+  };
+
+  private onTransport = (): void => {
+    // Reused elements do not identify which resource emitted an event. Read the
+    // current source and media properties instead of assuming the event is current.
+    if (
+      !this.matchesSource() ||
+      this.state.phase === 'error' ||
+      this.audio.ended
+    )
+      return;
+    if (this.audio.readyState >= HAVE_METADATA) this.onTimeline();
+
+    if (this.wantsPlayback && !this.audio.paused) {
+      const phase =
+        this.audio.readyState >= HAVE_FUTURE_DATA && !this.audio.seeking
+          ? 'playing'
+          : 'buffering';
+      this.update({ phase });
+    } else if (this.wantsPlayback && this.pendingPlay) {
+      this.update({ phase: 'buffering' });
+    } else if (
+      this.audio.readyState >= HAVE_METADATA ||
+      this.state.phase === 'playing'
+    ) {
+      const wasPlaying = this.wantsPlayback;
+      this.cancelPlay();
+      this.update({ phase: 'paused' });
+      if (wasPlaying) this.flush();
+    }
+  };
+
+  private onTimeline = (): void => {
+    if (
+      !this.matchesSource() ||
+      this.audio.readyState < HAVE_METADATA ||
+      this.state.phase === 'error'
+    )
+      return;
+    if (this.pendingSeek !== null && this.seekTo(this.pendingSeek))
+      this.pendingSeek = null;
+
+    this.update({
+      duration: Number.isFinite(this.audio.duration)
+        ? this.audio.duration
+        : null,
+      seekable: this.audio.seekable.length > 0,
+      position: this.readPosition(),
+    });
+
+    if (
+      this.state.phase === 'playing' &&
+      (this.options.now ?? Date.now)() - this.lastSave >= SAVE_INTERVAL_MS
+    ) {
+      this.flush();
+    }
+  };
+
+  private onError = (): void => {
+    // A source can fail before currentSrc has been set. load() clears the old error.
+    if (!this.source || this.audio.src !== this.source.url || !this.audio.error)
+      return;
+    const { code } = this.audio.error;
+    this.fail(
+      code === 2
+        ? 'network'
+        : code === 3 || code === 4
+          ? 'unsupported'
+          : 'unavailable',
+    );
+  };
+
+  private onVolumeChange = (): void => {
+    if (this.state.volume !== this.audio.volume) {
+      this.update({ volume: this.audio.volume });
+      this.flush();
+    }
+  };
+
+  private fail(issue: PlaybackIssue): void {
+    this.cancelPlay();
+    this.audio.pause();
+    this.update({ phase: 'error', issue });
+    this.flush();
+  }
+
+  private matchesSource(): boolean {
+    return this.source !== null && this.audio.currentSrc === this.source.url;
+  }
+
+  private readPosition(): number {
+    if (this.state.phase === 'ended') return 0;
+    return (
+      this.pendingSeek ??
+      (this.matchesSource() && this.audio.readyState >= HAVE_METADATA
+        ? this.audio.currentTime
+        : this.state.position)
+    );
+  }
+
+  private seekTo(seconds: number): boolean {
+    const ranges = this.audio.seekable;
+    let nearest: number | undefined;
+    for (let index = 0; index < ranges.length; index += 1) {
+      const candidate = Math.max(
+        ranges.start(index),
+        Math.min(seconds, ranges.end(index)),
+      );
+      if (
+        nearest === undefined ||
+        Math.abs(seconds - candidate) < Math.abs(seconds - nearest)
+      )
+        nearest = candidate;
+    }
+    if (nearest === undefined) return false;
+    this.audio.currentTime = nearest;
+    return true;
+  }
+
+  private shuffled(ids: readonly string[]): string[] {
+    return shuffleOrder(ids, this.options.random ?? Math.random);
+  }
+
+  private update(changes: Partial<PlaybackState>): void {
+    const next = {
+      ...this.state,
+      ...changes,
+      playRequested: this.wantsPlayback,
+    };
+    if (
+      !Object.entries(next).some(
+        ([key, value]) => this.state[key as keyof PlaybackState] !== value,
+      )
+    )
+      return;
+    this.state = next;
+    for (const listener of this.listeners) listener();
+  }
+}

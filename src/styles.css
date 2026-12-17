@@ -4,3 +4,28 @@ body {
   background: #142622;
   color: #f0fdf4;
 }
+
+@layer base {
+  button,
+  select,
+  input[type='file']::file-selector-button {
+    @apply rounded-lg border border-emerald-600 bg-emerald-900 px-3 py-2 text-emerald-50;
+  }
+
+  button:disabled {
+    @apply opacity-50;
+  }
+
+  :is(button, select, input, a):focus-visible {
+    @apply outline-2 outline-offset-4 outline-emerald-300;
+  }
+
+  [aria-current],
+  button[aria-pressed='true'] {
+    @apply font-semibold text-emerald-300 underline;
+  }
+
+  input[type='range'] {
+    @apply accent-emerald-300;
+  }
+}
