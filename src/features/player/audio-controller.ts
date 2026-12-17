@@ -40,6 +40,7 @@ export class AudioController {
     this.state = {
       queue: [],
       order: [],
+      collectionIds: null,
       currentId: null,
       position: 0,
       volume: audio.volume,
@@ -109,10 +110,12 @@ export class AudioController {
     const ids = additions.map(({ id }) => id);
     this.update({
       queue: [...this.state.queue, ...additions],
-      order: [
-        ...this.state.order,
-        ...(this.state.shuffle ? this.shuffled(ids) : ids),
-      ],
+      order: this.state.collectionIds
+        ? this.state.order
+        : [
+            ...this.state.order,
+            ...(this.state.shuffle ? this.shuffled(ids) : ids),
+          ],
     });
 
     if (this.state.currentId === null) {
@@ -127,11 +130,38 @@ export class AudioController {
     const track = this.state.queue.find((entry) => entry.id === id);
     if (!track) return;
 
+    if (!this.state.order.includes(id)) {
+      this.update({
+        collectionIds: null,
+        order: this.buildOrder(
+          this.state.queue.map((entry) => entry.id),
+          id,
+          this.state.shuffle,
+        ),
+      });
+    }
+
     if (id === this.state.currentId) {
       this.play();
     } else {
       void this.loadTrack(track, true);
     }
+  }
+
+  playCollection(ids: readonly string[]): void {
+    if (this.disposed) return;
+    const tracks = new Map(this.state.queue.map((track) => [track.id, track]));
+    const collectionIds = [...new Set(ids)].filter((id) => tracks.has(id));
+    const order = this.buildOrder(collectionIds, null, this.state.shuffle);
+    const first = order[0];
+    const track = first === undefined ? undefined : tracks.get(first);
+    if (!track) return;
+
+    this.update({ collectionIds, order });
+    if (track.id === this.state.currentId && this.state.playRequested)
+      this.flush();
+    else if (track.id === this.state.currentId) this.play();
+    else void this.loadTrack(track, true);
   }
 
   play(): void {
@@ -205,17 +235,24 @@ export class AudioController {
 
   setShuffle(shuffle: boolean): void {
     if (this.disposed || shuffle === this.state.shuffle) return;
-    const ids = this.state.queue.map(({ id }) => id);
+    const ids =
+      this.state.collectionIds ?? this.state.queue.map(({ id }) => id);
     const current = this.state.currentId;
-    const order =
-      shuffle && current !== null
-        ? [current, ...this.shuffled(ids.filter((id) => id !== current))]
-        : shuffle
-          ? this.shuffled(ids)
-          : ids;
+    const order = this.buildOrder(ids, current, shuffle);
 
     this.update({ shuffle, order });
     this.flush();
+  }
+
+  private buildOrder(
+    ids: readonly string[],
+    current: string | null,
+    shuffle: boolean,
+  ): readonly string[] {
+    if (!shuffle) return ids;
+    return current === null
+      ? this.shuffled(ids)
+      : [current, ...this.shuffled(ids.filter((id) => id !== current))];
   }
 
   reportStorageWarning(): void {
@@ -225,11 +262,28 @@ export class AudioController {
 
   flush = (): void => {
     if (this.disposed || this.state.currentId === null) return;
-    const { queue, order, currentId, volume, shuffle, repeat } = this.state;
+    const {
+      queue,
+      order,
+      collectionIds = null,
+      currentId,
+      volume,
+      shuffle,
+      repeat,
+    } = this.state;
     const position = this.readPosition();
     this.lastSave = (this.options.now ?? Date.now)();
     void this.options.storage
-      .save({ queue, order, currentId, position, volume, shuffle, repeat })
+      .save({
+        queue,
+        order,
+        collectionIds,
+        currentId,
+        position,
+        volume,
+        shuffle,
+        repeat,
+      })
       .catch(() => this.reportStorageWarning());
   };
 

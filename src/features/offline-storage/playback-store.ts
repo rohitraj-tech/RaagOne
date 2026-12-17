@@ -1,4 +1,5 @@
 import type { PlaybackSession, PlaybackStorage, Track } from '../player/model';
+import type { Preferences } from '../settings/preferences';
 
 export class IndexedDbPlaybackStore implements PlaybackStorage {
   private database: Promise<IDBDatabase> | undefined;
@@ -21,6 +22,25 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
     await this.transact('session', 'readwrite', (store) =>
       store.put(session, 'current'),
     );
+  }
+
+  async readPreferences(): Promise<Preferences | undefined> {
+    return (await this.transact('session', 'readonly', (store) =>
+      store.get('preferences'),
+    )) as Preferences | undefined;
+  }
+
+  async savePreferences(preferences: Preferences): Promise<void> {
+    await this.transact('session', 'readwrite', (store) =>
+      store.put(preferences, 'preferences'),
+    );
+  }
+
+  async savedFileIds(): Promise<string[]> {
+    const keys = (await this.transact('files', 'readonly', (store) =>
+      store.getAllKeys(),
+    )) as IDBValidKey[];
+    return keys.filter((key): key is string => typeof key === 'string');
   }
 
   async saveFiles(

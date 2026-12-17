@@ -13,6 +13,7 @@ export type PlaybackIssue =
 export interface PlaybackSession {
   queue: readonly Track[];
   order: readonly string[];
+  collectionIds?: readonly string[] | null;
   currentId: string | null;
   position: number;
   volume: number;

@@ -57,7 +57,7 @@ test('keeps audio playing through navigation and restores a local queue and posi
     .poll(() => page.evaluate(() => navigator.mediaSession?.metadata?.title))
     .toBe('One.wav');
   const before = await readPosition();
-  await page.getByRole('link', { name: 'Queue' }).click();
+  await page.getByRole('link', { name: 'Queue', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'Playback queue' }),
   ).toBeVisible();
@@ -111,7 +111,9 @@ test('keeps audio playing through navigation and restores a local queue and posi
   await expect(position).toBeEnabled();
   await expect.poll(readPosition).toBeCloseTo(saved, 1);
   await expect(player.getByRole('status')).toHaveText('Paused');
-  await expect(page.getByRole('button', { name: 'Two.wav' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Two.wav', exact: true }),
+  ).toBeVisible();
 });
 
 test('shows an unsupported-format error and can switch to a valid local file', async ({
@@ -130,7 +132,129 @@ test('shows an unsupported-format error and can switch to a valid local file', a
   await expect(player.getByRole('status')).toContainText(
     'could not be decoded',
   );
-  await page.getByRole('link', { name: 'Queue' }).click();
+  await page.getByRole('link', { name: 'Queue', exact: true }).click();
   await page.getByRole('button', { name: 'Valid.wav', exact: true }).click();
   await expect(player.getByRole('status')).toHaveText('Playing');
+});
+
+test('supports keyboard navigation and fits narrow and wide screens', async ({
+  page,
+}) => {
+  await page.goto('./');
+  await page.keyboard.press('Tab');
+  await expect(
+    page.getByRole('link', { name: 'Skip to content' }),
+  ).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('main')).toBeFocused();
+  await page.getByRole('link', { name: 'Search', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('main')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(
+    page.getByRole('searchbox', { name: 'Search your music' }),
+  ).toBeFocused();
+
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 840 });
+    await page.getByRole('link', { name: 'PulseLite home' }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Your music. Your space.' }),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+    const bounds = await page
+      .getByRole('region', { name: 'Playback controls' })
+      .boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(840);
+  }
+});
+
+test('searches local tracks, saves favorites and budget, and plays a persisted playlist', async ({
+  page,
+}) => {
+  const nav = page.getByRole('navigation', { name: 'Application' });
+  await page.goto('./');
+  await page
+    .getByLabel('Add audio files')
+    .setInputFiles([tone('Current.wav', 220), tone('Drift.wav', 330)]);
+  await expect(page.getByText('/ 2 tracks saved')).toBeVisible();
+  await expect(
+    page.getByRole('progressbar', { name: 'Offline tracks saved' }),
+  ).toHaveAttribute('value', '2');
+  await nav.getByRole('link', { name: 'Search', exact: true }).click();
+  await page.getByRole('searchbox').fill('drift');
+  await expect(
+    page.getByRole('button', { name: 'Current.wav', exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Favorite Drift.wav' }).click();
+
+  await nav.getByRole('link', { name: 'Favorites' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Drift.wav', exact: true }),
+  ).toBeVisible();
+  await nav.getByRole('link', { name: 'Playlists' }).click();
+  await page
+    .getByRole('textbox', { name: 'Playlist name' })
+    .fill('Night drive');
+  await page.getByRole('button', { name: 'Create playlist' }).click();
+  await page.getByRole('checkbox', { name: 'Drift.wav' }).check();
+  await page.getByRole('button', { name: 'Play playlist' }).click();
+  const player = page.getByRole('region', { name: 'Playback controls' });
+  await expect(
+    player.getByRole('heading', { name: 'Drift.wav' }),
+  ).toBeVisible();
+  await expect(player.getByRole('status')).toHaveText('Playing');
+  await nav.getByRole('link', { name: 'Queue', exact: true }).click();
+  await expect(
+    page
+      .getByRole('main')
+      .getByRole('button', { name: 'Current.wav', exact: true }),
+  ).toHaveCount(0);
+  await expect(player.getByRole('status')).toHaveText('Playing');
+
+  await nav.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('spinbutton', { name: 'Budget (MB)' }).fill('240');
+  await page.getByRole('button', { name: 'Save budget' }).click();
+  await expect(page.getByText('/ 240 MB budget')).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          new Promise<number>((resolve, reject) => {
+            const request = indexedDB.open('pulselite-playback');
+            request.onerror = () => reject(request.error);
+            request.onsuccess = () => {
+              const database = request.result;
+              const transaction = database.transaction('session');
+              const record = transaction
+                .objectStore('session')
+                .get('preferences');
+              transaction.oncomplete = () => {
+                resolve(record.result?.budgetMb ?? 0);
+                database.close();
+              };
+              transaction.onabort = () => {
+                database.close();
+                reject(transaction.error);
+              };
+            };
+          }),
+      ),
+    )
+    .toBe(240);
+
+  await page.reload();
+  await expect(
+    page.getByRole('spinbutton', { name: 'Budget (MB)' }),
+  ).toHaveValue('240');
+  await nav.getByRole('link', { name: 'Playlists' }).click();
+  await page.getByRole('button', { name: 'Night drive', exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: 'Drift.wav' })).toBeChecked();
+  await nav.getByRole('link', { name: 'Favorites' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Favorite Drift.wav' }),
+  ).toHaveAttribute('aria-pressed', 'true');
 });

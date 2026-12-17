@@ -115,6 +115,23 @@ function setup(saved?: PlaybackSession) {
 }
 
 describe('audio controller state machine', () => {
+  it('preserves a collection through shuffle and import, then opens library order for an outside selection', async () => {
+    const { controller, state, start, storage } = setup();
+    await start();
+    controller.playCollection(['c', 'b']);
+    controller.enqueue([{ id: 'd', title: 'D' }]);
+    controller.setShuffle(true);
+    controller.setShuffle(false);
+    expect(state().order).toEqual(['c', 'b']);
+    expect(storage.save.mock.lastCall?.[0].collectionIds).toEqual(['c', 'b']);
+    controller.select('d');
+    expect(state()).toMatchObject({
+      order: ['a', 'b', 'c', 'd'],
+      currentId: 'd',
+      collectionIds: null,
+    });
+  });
+
   it('transitions from idle through loading, playing, buffering and pause', async () => {
     const { controller, state, media } = setup();
     expect(state().phase).toBe('idle');

@@ -1,0 +1,58 @@
+import { useState } from 'react';
+import { Icon } from '../../shared/components/Icon';
+import { EmptyTracks, TrackList } from '../library/TrackList';
+import type { Track } from '../player/model';
+
+export function LibrarySearch({
+  tracks,
+  favorites,
+  play,
+  toggleFavorite,
+}: {
+  tracks: readonly Track[];
+  favorites: readonly string[];
+  play: (id: string) => void;
+  toggleFavorite: (id: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const term = query.trim().toLocaleLowerCase();
+  const matching = term
+    ? tracks.filter(({ title }) => title.toLocaleLowerCase().includes(term))
+    : tracks;
+
+  return (
+    <div className="content-panel stack">
+      <label className="stack">
+        Search your music
+        <span className="search-box">
+          <Icon name="search" />
+          <input
+            type="search"
+            placeholder="Search by file name"
+            value={query}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+          />
+        </span>
+      </label>
+      <p className="muted" role="status">
+        {matching.length} {matching.length === 1 ? 'track' : 'tracks'}
+      </p>
+      {matching.length ? (
+        <TrackList
+          tracks={matching}
+          favorites={favorites}
+          play={play}
+          toggleFavorite={toggleFavorite}
+        />
+      ) : (
+        <EmptyTracks
+          message={
+            term
+              ? 'No tracks match your search.'
+              : 'Add local audio to search your library.'
+          }
+        />
+      )}
+    </div>
+  );
+}

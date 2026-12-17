@@ -25,15 +25,15 @@ export default defineConfig(({ command, mode }) => {
           start_url: base,
           scope: base,
           display: 'standalone',
-          theme_color: '#142622',
-          background_color: '#142622',
+          theme_color: '#0b101c',
+          background_color: '#0b101c',
           icons: [
             { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
             { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{html,js,css,png,webmanifest}'],
+          globPatterns: ['**/*.{html,js,css,png,webp,webmanifest}'],
           navigateFallback: 'index.html',
         },
       }),

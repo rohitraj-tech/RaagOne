@@ -7,7 +7,7 @@ test('loads the production shell under the Pages path and reloads offline', asyn
   await page.goto('./');
   const heading = page.getByRole('heading', { name: 'PulseLite' });
   await expect(heading).toBeVisible();
-  await expect(heading).toHaveCSS('font-weight', '600');
+  await expect(heading).toHaveCSS('font-weight', '650');
 
   const manifestLink = page.locator('link[rel="manifest"]');
   const manifestPath = await manifestLink.getAttribute('href');
@@ -34,5 +34,5 @@ test('loads the production shell under the Pages path and reloads offline', asyn
   await context.setOffline(true);
   await page.reload();
   await expect(heading).toBeVisible();
-  await expect(heading).toHaveCSS('font-weight', '600');
+  await expect(heading).toHaveCSS('font-weight', '650');
 });

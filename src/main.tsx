@@ -5,6 +5,7 @@ import { LocalAudioLibrary } from './features/audio-sources/local-audio';
 import { IndexedDbPlaybackStore } from './features/offline-storage/playback-store';
 import { AudioController } from './features/player/audio-controller';
 import { connectMediaSession } from './features/player/media-session';
+import { defaultPreferences } from './features/settings/preferences';
 import './styles.css';
 
 const container = document.getElementById('root');
@@ -34,14 +35,26 @@ window.addEventListener('pagehide', controller.flush, {
   signal: lifecycle.signal,
 });
 
-void controller.restore().then(() => {
-  if (lifecycle.signal.aborted) return;
-  root.render(
-    <StrictMode>
-      <App controller={controller} library={library} />
-    </StrictMode>,
-  );
+const preferences = storage.readPreferences().catch(() => {
+  controller.reportStorageWarning();
+  return undefined;
 });
+
+void Promise.all([controller.restore(), preferences]).then(
+  ([, savedPreferences]) => {
+    if (lifecycle.signal.aborted) return;
+    root.render(
+      <StrictMode>
+        <App
+          controller={controller}
+          library={library}
+          store={storage}
+          initialPreferences={savedPreferences ?? defaultPreferences}
+        />
+      </StrictMode>,
+    );
+  },
+);
 
 import.meta.hot?.dispose(() => {
   lifecycle.abort();

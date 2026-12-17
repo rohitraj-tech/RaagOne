@@ -1,9 +1,33 @@
-import { useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { LocalAudioLibrary } from '../features/audio-sources/local-audio';
-import { LocalFiles } from '../features/library/LocalFiles';
+import { DataUsagePanel } from '../features/data-budget/DataUsagePanel';
+import { EmptyTracks, TrackList } from '../features/library/TrackList';
+import { OfflinePanel } from '../features/offline-storage/OfflinePanel';
+import type { IndexedDbPlaybackStore } from '../features/offline-storage/playback-store';
 import type { AudioController } from '../features/player/audio-controller';
-import { PlaybackQueue } from '../features/player/PlaybackQueue';
 import { PlayerControls } from '../features/player/PlayerControls';
+import { PlaylistsView } from '../features/playlists/PlaylistsView';
+import { LibrarySearch } from '../features/search/LibrarySearch';
+import { SettingsView } from '../features/settings/SettingsView';
+import type { Preferences } from '../features/settings/preferences';
+import { Icon, type IconName } from '../shared/components/Icon';
+
+const pages = [
+  { id: 'home', title: 'Home', icon: 'home' },
+  { id: 'search', title: 'Search', icon: 'search' },
+  { id: 'library', title: 'Music library', icon: 'library' },
+  { id: 'playlists', title: 'Playlists', icon: 'playlist' },
+  { id: 'favorites', title: 'Favorites', icon: 'heart' },
+  { id: 'now-playing', title: 'Now Playing', icon: 'music' },
+  { id: 'queue', title: 'Queue', icon: 'queue' },
+  { id: 'settings', title: 'Settings', icon: 'settings' },
+] as const satisfies readonly { id: string; title: string; icon: IconName }[];
 
 function subscribeToPage(listener: () => void) {
   window.addEventListener('hashchange', listener);
@@ -11,37 +35,358 @@ function subscribeToPage(listener: () => void) {
 }
 
 function readPage() {
-  return window.location.hash === '#queue' ? 'queue' : 'files';
+  const id = window.location.hash.slice(1);
+  return (
+    (id === 'files' ? pages[2] : pages.find((page) => page.id === id)) ??
+    pages[0]
+  );
 }
 
 export function App({
   controller,
   library,
+  store,
+  initialPreferences,
 }: {
   controller: AudioController;
   library: LocalAudioLibrary;
+  store: IndexedDbPlaybackStore;
+  initialPreferences: Preferences;
 }) {
   const page = useSyncExternalStore(subscribeToPage, readPage);
+  const tracks = useSyncExternalStore(
+    controller.subscribe,
+    () => controller.getSnapshot().queue,
+  );
+  const [preferences, setPreferences] = useState(initialPreferences);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const main = useRef<HTMLElement>(null);
+  const previousPage = useRef(page);
+
+  useLayoutEffect(() => {
+    if (previousPage.current === page) return;
+    previousPage.current = page;
+    main.current?.focus();
+    window.scrollTo(0, 0);
+  }, [page]);
+
+  useEffect(() => {
+    document.title =
+      page.id === 'home' ? 'PulseLite' : `${page.title} · PulseLite`;
+  }, [page]);
+
+  function savePreferences(next: Preferences) {
+    setPreferences(next);
+    void store
+      .savePreferences(next)
+      .catch(() => controller.reportStorageWarning());
+  }
+
+  async function addMusic(files: File[]) {
+    if (!files.length) return;
+    setImporting(true);
+    setImportError(false);
+    try {
+      const { tracks: imported, temporary } = await library.import(files);
+      if (temporary) controller.reportStorageWarning();
+      controller.enqueue(imported);
+    } catch {
+      setImportError(true);
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  const listProps = {
+    favorites: preferences.favorites,
+    play: (id: string) => controller.select(id),
+    toggleFavorite: (id: string) =>
+      savePreferences({
+        ...preferences,
+        favorites: preferences.favorites.includes(id)
+          ? preferences.favorites.filter((favorite) => favorite !== id)
+          : [...preferences.favorites, id],
+      }),
+  };
+  const favoriteTracks =
+    page.id === 'favorites'
+      ? tracks.filter(({ id }) => preferences.favorites.includes(id))
+      : [];
+  const openImport = () => fileInput.current?.click();
+  const importButton = (
+    <button
+      type="button"
+      className="accent-button"
+      onClick={openImport}
+      disabled={importing}
+    >
+      <Icon name="plus" size={18} />
+      {importing ? 'Adding music…' : 'Add music'}
+    </button>
+  );
+  const storagePanels = (
+    <aside className="utility-column" aria-label="Listening information">
+      <DataUsagePanel budgetMb={preferences.budgetMb} />
+      <OfflinePanel store={store} tracks={tracks} />
+    </aside>
+  );
 
   return (
-    <main className="mx-auto min-h-dvh w-full max-w-3xl px-6 py-10 sm:px-12">
-      <header className="border-l-4 border-emerald-300 pl-5">
-        <h1 className="text-5xl font-semibold tracking-tight">PulseLite</h1>
-      </header>
-      <nav aria-label="Application" className="my-8 flex gap-5">
-        <a href="#files" aria-current={page === 'files' ? 'page' : undefined}>
-          Local files
+    <>
+      <a
+        href="#main-content"
+        className="skip-link"
+        onClick={(event) => {
+          event.preventDefault();
+          main.current?.focus();
+        }}
+      >
+        Skip to content
+      </a>
+      <aside className="sidebar">
+        <a href="#home" className="brand" aria-label="PulseLite home">
+          <span>
+            <Icon name="pulse" size={23} />
+          </span>
+          PulseLite
         </a>
-        <a href="#queue" aria-current={page === 'queue' ? 'page' : undefined}>
-          Queue
-        </a>
-      </nav>
-      {page === 'queue' ? (
-        <PlaybackQueue controller={controller} />
-      ) : (
-        <LocalFiles controller={controller} library={library} />
-      )}
+        <nav className="app-nav" aria-label="Application">
+          {pages.map((item) => (
+            <a
+              key={item.id}
+              href={`#${item.id}`}
+              aria-current={item.id === page.id ? 'page' : undefined}
+            >
+              <Icon name={item.icon} size={19} />
+              <span>{item.title}</span>
+            </a>
+          ))}
+        </nav>
+        <div className="sidebar-foot">
+          <span className="status-dot" /> Local playback
+        </div>
+      </aside>
+      <div className="workspace">
+        <header className="topbar">
+          <h1>
+            {page.id === 'home' ? (
+              <>
+                <span className="sr-only">PulseLite</span>
+                <span aria-hidden="true">Home</span>
+              </>
+            ) : (
+              page.title
+            )}
+          </h1>
+          {importButton}
+          <input
+            ref={fileInput}
+            hidden
+            type="file"
+            aria-label="Add audio files"
+            accept="audio/*,.flac,.opus,.m4a,.aac,.oga"
+            multiple
+            onChange={(event) => {
+              const files = Array.from(event.currentTarget.files ?? []);
+              event.currentTarget.value = '';
+              void addMusic(files);
+            }}
+          />
+        </header>
+        <main
+          id="main-content"
+          ref={main}
+          tabIndex={-1}
+          className="main-content"
+        >
+          {importError && (
+            <p role="alert" className="notice">
+              The selected files could not be added. Try selecting them again.
+            </p>
+          )}
+          {page.id === 'home' && (
+            <div className="dashboard">
+              <div className="stack dashboard-main">
+                <section className="hero">
+                  <div className="hero-content">
+                    <span className="hero-label">
+                      <Icon name="pulse" size={17} /> YOUR LOCAL MUSIC PLAYER
+                    </span>
+                    <h2>
+                      Your music.
+                      <br />
+                      Your space.
+                    </h2>
+                    <p>
+                      Play your own audio, save your favorites, and build
+                      playlists that stay on this device.
+                    </p>
+                    <a className="accent-button" href="#library">
+                      Open library <Icon name="arrow" size={17} />
+                    </a>
+                  </div>
+                </section>
+                <section className="stack">
+                  <div className="section-heading">
+                    <h2>Music library</h2>
+                    <a className="text-link" href="#library">
+                      View library <Icon name="arrow" size={15} />
+                    </a>
+                  </div>
+                  {tracks.length ? (
+                    <TrackList
+                      tracks={tracks.slice(-4).reverse()}
+                      {...listProps}
+                    />
+                  ) : (
+                    <div className="empty-tracks">
+                      <span className="track-art">
+                        <Icon name="music" />
+                      </span>
+                      <div>
+                        <strong>No tracks yet</strong>
+                        <p>Add files you own or have permission to play.</p>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              </div>
+              {storagePanels}
+            </div>
+          )}
+          {page.id === 'search' && (
+            <LibrarySearch tracks={tracks} {...listProps} />
+          )}
+          {page.id === 'library' && (
+            <section className="content-panel stack">
+              <div className="section-heading">
+                <h2>Local tracks</h2>
+                <span className="muted">
+                  {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
+                </span>
+              </div>
+              {tracks.length ? (
+                <TrackList tracks={tracks} {...listProps} />
+              ) : (
+                <EmptyTracks message="Use Add music to choose local audio files." />
+              )}
+            </section>
+          )}
+          {page.id === 'favorites' && (
+            <section className="content-panel stack">
+              <div className="section-heading">
+                <h2>Saved tracks</h2>
+                {!!favoriteTracks.length && (
+                  <button
+                    type="button"
+                    className="accent-button"
+                    onClick={() =>
+                      controller.playCollection(
+                        favoriteTracks.map(({ id }) => id),
+                      )
+                    }
+                  >
+                    <Icon name="play" size={18} /> Play favorites
+                  </button>
+                )}
+              </div>
+              {favoriteTracks.length ? (
+                <TrackList tracks={favoriteTracks} {...listProps} />
+              ) : (
+                <EmptyTracks message="Use the heart beside any track to add it to your favorites." />
+              )}
+            </section>
+          )}
+          {page.id === 'playlists' && (
+            <PlaylistsView
+              playlists={preferences.playlists}
+              tracks={tracks}
+              change={(playlists) =>
+                savePreferences({ ...preferences, playlists })
+              }
+              play={(ids) => controller.playCollection(ids)}
+            />
+          )}
+          {page.id === 'queue' && (
+            <QueueView controller={controller} {...listProps} />
+          )}
+          {page.id === 'now-playing' && <NowPlaying controller={controller} />}
+          {page.id === 'settings' && (
+            <div className="dashboard">
+              <SettingsView
+                budgetMb={preferences.budgetMb}
+                save={(budgetMb) =>
+                  savePreferences({ ...preferences, budgetMb })
+                }
+              />
+              {storagePanels}
+            </div>
+          )}
+        </main>
+      </div>
       <PlayerControls controller={controller} />
-    </main>
+    </>
+  );
+}
+
+function QueueView({
+  controller,
+  ...props
+}: Pick<
+  Parameters<typeof TrackList>[0],
+  'favorites' | 'play' | 'toggleFavorite'
+> & { controller: AudioController }) {
+  const order = useSyncExternalStore(
+    controller.subscribe,
+    () => controller.getSnapshot().order,
+  );
+  const currentId = useSyncExternalStore(
+    controller.subscribe,
+    () => controller.getSnapshot().currentId,
+  );
+  const tracks = new Map(
+    controller.getSnapshot().queue.map((track) => [track.id, track]),
+  );
+  const orderedTracks = order.flatMap((id) => {
+    const track = tracks.get(id);
+    return track ? [track] : [];
+  });
+  return (
+    <section className="content-panel stack">
+      <h2>Playback queue</h2>
+      {orderedTracks.length ? (
+        <TrackList
+          tracks={orderedTracks}
+          ordered
+          currentId={currentId}
+          {...props}
+        />
+      ) : (
+        <EmptyTracks message="Add music to build your playback queue." />
+      )}
+    </section>
+  );
+}
+
+function NowPlaying({ controller }: { controller: AudioController }) {
+  const title = useSyncExternalStore(controller.subscribe, () => {
+    const { currentId, queue } = controller.getSnapshot();
+    return queue.find(({ id }) => id === currentId)?.title;
+  });
+  return (
+    <section className="now-playing">
+      <div className="now-art" aria-hidden="true">
+        <Icon name="pulse" size={56} />
+      </div>
+      <div className="stack">
+        <h2>{title ?? 'No track selected'}</h2>
+        {title && <p>Local audio</p>}
+        <a className="text-link" href="#queue">
+          Open playback queue <Icon name="arrow" size={18} />
+        </a>
+      </div>
+    </section>
   );
 }
