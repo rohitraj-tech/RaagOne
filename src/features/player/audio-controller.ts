@@ -41,6 +41,7 @@ export class AudioController {
       queue: [],
       order: [],
       collectionIds: null,
+      recentIds: [],
       currentId: null,
       position: 0,
       volume: audio.volume,
@@ -105,24 +106,98 @@ export class AudioController {
       return true;
     });
     const first = additions[0];
-    if (!first) return;
+    const byId = new Map(tracks.map((track) => [track.id, track]));
+    let metadataChanged = false;
+    const library = this.state.queue.map((track) => {
+      const incoming = byId.get(track.id);
+      if (!incoming || incoming.fingerprint === track.fingerprint) return track;
+      metadataChanged = true;
+      return incoming;
+    });
+    if (!first && !metadataChanged) {
+      // A previously missing or temporary file can now have a durable local copy.
+      this.update({ queue: library });
+      if (
+        this.state.issue === 'missing' &&
+        tracks.some(({ id }) => id === this.state.currentId)
+      ) {
+        const restored = tracks.find(({ id }) => id === this.state.currentId);
+        if (restored) void this.loadTrack(restored, false, this.state.position);
+      }
+      return;
+    }
 
     const ids = additions.map(({ id }) => id);
+    const emptyCollection =
+      this.state.collectionIds && this.state.order.length === 0;
     this.update({
-      queue: [...this.state.queue, ...additions],
-      order: this.state.collectionIds
-        ? this.state.order
-        : [
-            ...this.state.order,
-            ...(this.state.shuffle ? this.shuffled(ids) : ids),
-          ],
+      queue: [...library, ...additions],
+      collectionIds: emptyCollection ? ids : (this.state.collectionIds ?? null),
+      order:
+        this.state.collectionIds && !emptyCollection
+          ? this.state.order
+          : [
+              ...this.state.order,
+              ...(this.state.shuffle ? this.shuffled(ids) : ids),
+            ],
     });
 
-    if (this.state.currentId === null) {
+    if (this.state.currentId === null && first) {
       void this.loadTrack(first, false);
     } else {
       this.flush();
     }
+  }
+
+  addToQueue(id: string): void {
+    if (this.disposed || this.state.order.includes(id)) return;
+    const track = this.state.queue.find((item) => item.id === id);
+    if (!track) return;
+    const order = [...this.state.order, id];
+    this.update({ order, collectionIds: order });
+    if (this.state.currentId === null) void this.loadTrack(track, false);
+    else this.flush();
+  }
+
+  moveInQueue(id: string, direction: -1 | 1): void {
+    if (this.disposed) return;
+    const order = [...this.state.order];
+    const source = order.indexOf(id);
+    const target = order[source + direction];
+    if (source < 0 || target === undefined) return;
+    order[source] = target;
+    order[source + direction] = id;
+    this.update({ order, collectionIds: order });
+    this.flush();
+  }
+
+  removeFromQueue(id: string): void {
+    if (this.disposed) return;
+    const index = this.state.order.indexOf(id);
+    if (index < 0) return;
+    const order = this.state.order.filter((entry) => entry !== id);
+    this.update({ order, collectionIds: order });
+    if (id === this.state.currentId) {
+      const next = order[index] ?? order[index - 1];
+      const track = this.state.queue.find((item) => item.id === next);
+      if (track) {
+        void this.loadTrack(track, this.wantsPlayback);
+        return;
+      }
+      this.sourceVersion += 1;
+      this.cancelPlay();
+      this.releaseSource();
+      this.pendingSeek = null;
+      this.update({
+        currentId: null,
+        phase: 'idle',
+        issue: null,
+        position: 0,
+        duration: null,
+        seekable: false,
+      });
+    }
+    this.flush();
   }
 
   select(id: string): void {
@@ -261,11 +336,12 @@ export class AudioController {
   }
 
   flush = (): void => {
-    if (this.disposed || this.state.currentId === null) return;
+    if (this.disposed || this.state.queue.length === 0) return;
     const {
       queue,
       order,
       collectionIds = null,
+      recentIds = [],
       currentId,
       volume,
       shuffle,
@@ -278,6 +354,7 @@ export class AudioController {
         queue,
         order,
         collectionIds,
+        recentIds,
         currentId,
         position,
         volume,
@@ -458,7 +535,19 @@ export class AudioController {
         this.audio.readyState >= HAVE_FUTURE_DATA && !this.audio.seeking
           ? 'playing'
           : 'buffering';
-      this.update({ phase });
+      const { currentId, recentIds = [] } = this.state;
+      if (phase === 'playing' && currentId && recentIds[0] !== currentId) {
+        this.update({
+          phase,
+          recentIds: [
+            currentId,
+            ...recentIds.filter((id) => id !== currentId),
+          ].slice(0, 30),
+        });
+        this.flush();
+      } else {
+        this.update({ phase });
+      }
     } else if (this.wantsPlayback && this.pendingPlay) {
       this.update({ phase: 'buffering' });
     } else if (

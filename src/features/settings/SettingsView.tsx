@@ -6,7 +6,7 @@ export function SettingsView({
   save,
 }: {
   budgetMb: number;
-  save: (budget: number) => void;
+  save: (budget: number) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState(String(budgetMb));
   const [saved, setSaved] = useState(false);
@@ -29,8 +29,7 @@ export function SettingsView({
           event.preventDefault();
           const value = Number(draft);
           if (Number.isInteger(value) && value >= 1 && value <= 100000) {
-            save(value);
-            setSaved(true);
+            void save(value).then(setSaved);
           }
         }}
       >

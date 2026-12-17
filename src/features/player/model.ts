@@ -1,6 +1,12 @@
 export interface Track {
   id: string;
   title: string;
+  artist?: string;
+  album?: string;
+  fileName?: string;
+  byteLength?: number;
+  fingerprint?: string;
+  addedAt?: number;
 }
 
 export type Repeat = 'off' | 'all' | 'one';
@@ -14,6 +20,7 @@ export interface PlaybackSession {
   queue: readonly Track[];
   order: readonly string[];
   collectionIds?: readonly string[] | null;
+  recentIds?: readonly string[];
   currentId: string | null;
   position: number;
   volume: number;

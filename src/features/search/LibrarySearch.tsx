@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Icon } from '../../shared/components/Icon';
 import { EmptyTracks, TrackList } from '../library/TrackList';
 import type { Track } from '../player/model';
+import { searchTracks } from '../library/search-tracks';
 
 export function LibrarySearch({
   tracks,
@@ -16,9 +17,7 @@ export function LibrarySearch({
 }) {
   const [query, setQuery] = useState('');
   const term = query.trim().toLocaleLowerCase();
-  const matching = term
-    ? tracks.filter(({ title }) => title.toLocaleLowerCase().includes(term))
-    : tracks;
+  const matching = searchTracks(tracks, query);
 
   return (
     <div className="content-panel stack">
@@ -28,7 +27,7 @@ export function LibrarySearch({
           <Icon name="search" />
           <input
             type="search"
-            placeholder="Search by file name"
+            placeholder="Search songs, artists, or albums"
             value={query}
             onChange={(event) => setQuery(event.currentTarget.value)}
           />

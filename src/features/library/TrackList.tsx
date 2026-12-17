@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { Track } from '../player/model';
 import { Icon } from '../../shared/components/Icon';
 
@@ -8,6 +9,7 @@ export function TrackList({
   toggleFavorite,
   currentId,
   ordered = false,
+  actions,
 }: {
   tracks: readonly Track[];
   favorites: readonly string[];
@@ -15,6 +17,7 @@ export function TrackList({
   toggleFavorite: (id: string) => void;
   currentId?: string | null;
   ordered?: boolean;
+  actions?: (track: Track, index: number) => ReactNode;
 }) {
   const List = ordered ? 'ol' : 'ul';
   const liked = new Set(favorites);
@@ -42,7 +45,10 @@ export function TrackList({
             </span>
             <span className="track-description">
               <span>{track.title}</span>
-              <small>Local audio</small>
+              <small>
+                {[track.artist, track.album].filter(Boolean).join(' · ') ||
+                  'Local audio'}
+              </small>
             </span>
           </button>
           <button
@@ -54,6 +60,7 @@ export function TrackList({
           >
             <Icon name="heart" size={19} />
           </button>
+          {actions?.(track, index)}
         </li>
       ))}
     </List>

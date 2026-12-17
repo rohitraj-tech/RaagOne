@@ -59,8 +59,12 @@ export function App({
     () => controller.getSnapshot().queue,
   );
   const [preferences, setPreferences] = useState(initialPreferences);
+  const committedPreferences = useRef(initialPreferences);
+  const latestPreferences = useRef(initialPreferences);
+  const preferenceEdit = useRef(0);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState(false);
+  const [importNotice, setImportNotice] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const main = useRef<HTMLElement>(null);
   const previousPage = useRef(page);
@@ -77,21 +81,55 @@ export function App({
       page.id === 'home' ? 'PulseLite' : `${page.title} · PulseLite`;
   }, [page]);
 
-  function savePreferences(next: Preferences) {
-    setPreferences(next);
-    void store
-      .savePreferences(next)
-      .catch(() => controller.reportStorageWarning());
+  async function savePreferences(
+    change: (previous: Preferences) => Preferences,
+  ): Promise<boolean> {
+    const edit = ++preferenceEdit.current;
+    latestPreferences.current = change(latestPreferences.current);
+    setPreferences(latestPreferences.current);
+    try {
+      committedPreferences.current = await store.updatePreferences(change);
+      if (preferenceEdit.current === edit) {
+        latestPreferences.current = committedPreferences.current;
+        setPreferences(committedPreferences.current);
+      }
+      return true;
+    } catch {
+      if (preferenceEdit.current === edit) {
+        latestPreferences.current = committedPreferences.current;
+        setPreferences(committedPreferences.current);
+      }
+      controller.reportStorageWarning();
+      return false;
+    }
   }
 
   async function addMusic(files: File[]) {
     if (!files.length) return;
     setImporting(true);
     setImportError(false);
+    setImportNotice('');
     try {
-      const { tracks: imported, temporary } = await library.import(files);
+      const {
+        tracks: imported,
+        temporary,
+        duplicates,
+        skipped,
+      } = await library.import(files, controller.getSnapshot().queue);
       if (temporary) controller.reportStorageWarning();
       controller.enqueue(imported);
+      setImportNotice(
+        [
+          duplicates
+            ? `${duplicates} duplicate ${duplicates === 1 ? 'file' : 'files'} skipped.`
+            : '',
+          skipped
+            ? `${skipped} empty ${skipped === 1 ? 'file' : 'files'} skipped.`
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      );
     } catch {
       setImportError(true);
     } finally {
@@ -102,13 +140,14 @@ export function App({
   const listProps = {
     favorites: preferences.favorites,
     play: (id: string) => controller.select(id),
-    toggleFavorite: (id: string) =>
-      savePreferences({
-        ...preferences,
-        favorites: preferences.favorites.includes(id)
-          ? preferences.favorites.filter((favorite) => favorite !== id)
-          : [...preferences.favorites, id],
-      }),
+    toggleFavorite: (id: string) => {
+      void savePreferences((previous) => ({
+        ...previous,
+        favorites: previous.favorites.includes(id)
+          ? previous.favorites.filter((favorite) => favorite !== id)
+          : [...previous.favorites, id],
+      }));
+    },
   };
   const favoriteTracks =
     page.id === 'favorites'
@@ -201,6 +240,11 @@ export function App({
           tabIndex={-1}
           className="main-content"
         >
+          {importNotice && (
+            <p role="status" className="notice">
+              {importNotice}
+            </p>
+          )}
           {importError && (
             <p role="alert" className="notice">
               The selected files could not be added. Try selecting them again.
@@ -268,10 +312,19 @@ export function App({
                 </span>
               </div>
               {tracks.length ? (
-                <TrackList tracks={tracks} {...listProps} />
+                <LibraryTracks
+                  tracks={tracks}
+                  controller={controller}
+                  {...listProps}
+                />
               ) : (
                 <EmptyTracks message="Use Add music to choose local audio files." />
               )}
+              <RecentlyPlayed
+                controller={controller}
+                tracks={tracks}
+                {...listProps}
+              />
             </section>
           )}
           {page.id === 'favorites' && (
@@ -303,8 +356,11 @@ export function App({
             <PlaylistsView
               playlists={preferences.playlists}
               tracks={tracks}
-              change={(playlists) =>
-                savePreferences({ ...preferences, playlists })
+              change={(update) =>
+                savePreferences((previous) => ({
+                  ...previous,
+                  playlists: update(previous.playlists),
+                }))
               }
               play={(ids) => controller.playCollection(ids)}
             />
@@ -318,7 +374,7 @@ export function App({
               <SettingsView
                 budgetMb={preferences.budgetMb}
                 save={(budgetMb) =>
-                  savePreferences({ ...preferences, budgetMb })
+                  savePreferences((previous) => ({ ...previous, budgetMb }))
                 }
               />
               {storagePanels}
@@ -331,13 +387,64 @@ export function App({
   );
 }
 
+type TrackActions = Pick<
+  Parameters<typeof TrackList>[0],
+  'favorites' | 'play' | 'toggleFavorite'
+>;
+type LibraryTrackProps = TrackActions &
+  Pick<Parameters<typeof TrackList>[0], 'tracks'> & {
+    controller: AudioController;
+  };
+const emptyIds: readonly string[] = [];
+
+function LibraryTracks({ controller, tracks, ...props }: LibraryTrackProps) {
+  const order = useSyncExternalStore(
+    controller.subscribe,
+    () => controller.getSnapshot().order,
+  );
+  const queued = new Set(order);
+  return (
+    <TrackList
+      tracks={tracks}
+      {...props}
+      actions={(track) => (
+        <button
+          type="button"
+          className="icon-button"
+          disabled={queued.has(track.id)}
+          aria-label={`Add ${track.title} to queue`}
+          onClick={() => controller.addToQueue(track.id)}
+        >
+          <Icon name="plus" size={18} />
+        </button>
+      )}
+    />
+  );
+}
+
+function RecentlyPlayed({ controller, tracks, ...props }: LibraryTrackProps) {
+  const history = useSyncExternalStore(
+    controller.subscribe,
+    () => controller.getSnapshot().recentIds ?? emptyIds,
+  );
+  if (!history.length) return null;
+  const library = new Map(tracks.map((track) => [track.id, track]));
+  const recent = history.flatMap((id) => {
+    const track = library.get(id);
+    return track ? [track] : [];
+  });
+  return (
+    <section className="stack" aria-labelledby="recent-heading">
+      <h2 id="recent-heading">Recently played</h2>
+      <TrackList tracks={recent} {...props} />
+    </section>
+  );
+}
+
 function QueueView({
   controller,
   ...props
-}: Pick<
-  Parameters<typeof TrackList>[0],
-  'favorites' | 'play' | 'toggleFavorite'
-> & { controller: AudioController }) {
+}: TrackActions & { controller: AudioController }) {
   const order = useSyncExternalStore(
     controller.subscribe,
     () => controller.getSnapshot().order,
@@ -361,6 +468,36 @@ function QueueView({
           tracks={orderedTracks}
           ordered
           currentId={currentId}
+          actions={(track, index) => (
+            <div className="queue-actions">
+              <button
+                type="button"
+                className="icon-button"
+                disabled={index === 0}
+                aria-label={`Move ${track.title} up`}
+                onClick={() => controller.moveInQueue(track.id, -1)}
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                className="icon-button"
+                disabled={index === orderedTracks.length - 1}
+                aria-label={`Move ${track.title} down`}
+                onClick={() => controller.moveInQueue(track.id, 1)}
+              >
+                ↓
+              </button>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={`Remove ${track.title} from queue`}
+                onClick={() => controller.removeFromQueue(track.id)}
+              >
+                <Icon name="trash" size={17} />
+              </button>
+            </div>
+          )}
           {...props}
         />
       ) : (

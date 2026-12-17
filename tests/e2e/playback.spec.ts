@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 // Generate a new, quiet sine-wave fixture in memory. No external recording is used.
 function tone(name: string, frequency: number) {
@@ -26,6 +27,31 @@ function tone(name: string, frequency: number) {
     );
   }
   return { name, mimeType: 'audio/wav', buffer };
+}
+
+function taggedTone() {
+  const audio = tone('Tagged.wav', 510);
+  const fields = [
+    ['INAM', 'Night Shore'],
+    ['IART', 'Nóva'],
+    ['IPRD', 'Afterglow'],
+  ];
+  const info = fields.map(([id = '', value = '']) => {
+    const text = Buffer.from(value + '\0');
+    const chunk = Buffer.alloc(8 + text.length + (text.length % 2));
+    chunk.write(id);
+    chunk.writeUInt32LE(text.length, 4);
+    text.copy(chunk, 8);
+    return chunk;
+  });
+  const header = Buffer.from('LIST    INFO');
+  header.writeUInt32LE(
+    4 + info.reduce((size, chunk) => size + chunk.length, 0),
+    4,
+  );
+  const buffer = Buffer.concat([audio.buffer, header, ...info]);
+  buffer.writeUInt32LE(buffer.length - 8, 4);
+  return { ...audio, buffer };
 }
 
 test('keeps audio playing through navigation and restores a local queue and position after reload', async ({
@@ -257,4 +283,265 @@ test('searches local tracks, saves favorites and budget, and plays a persisted p
   await expect(
     page.getByRole('button', { name: 'Favorite Drift.wav' }),
   ).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('imports tags, deduplicates bytes, edits and transfers playlists, and manages the queue', async ({
+  page,
+}) => {
+  await page.goto('./');
+  const nav = page.getByRole('navigation', { name: 'Application' });
+  const tagged = taggedTone();
+  const audio = page.getByLabel('Add audio files');
+  await audio.setInputFiles([
+    tagged,
+    { ...tagged, name: 'Renamed.wav' },
+    tone('Second.wav', 520),
+  ]);
+  await expect(page.getByText('1 duplicate file skipped.')).toBeVisible();
+  await expect(
+    page.getByRole('progressbar', { name: 'Offline tracks saved' }),
+  ).toHaveAttribute('value', '2');
+  await nav.getByRole('link', { name: 'Search', exact: true }).click();
+  await page.getByRole('searchbox').fill('nova afterglow');
+  await expect(
+    page.getByRole('button', { name: 'Night Shore', exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Second.wav', exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Night Shore', exact: true }).click();
+  await expect(
+    page.getByRole('region', { name: 'Playback controls' }).getByRole('status'),
+  ).toHaveText('Playing');
+
+  await nav.getByRole('link', { name: 'Queue', exact: true }).click();
+  await page.getByRole('button', { name: 'Move Second.wav up' }).click();
+  await expect(
+    page
+      .getByRole('main')
+      .locator('ol li')
+      .first()
+      .getByRole('button', { name: 'Second.wav', exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Remove Second.wav from queue' })
+    .click();
+  await expect(
+    page
+      .getByRole('main')
+      .getByRole('button', { name: 'Second.wav', exact: true }),
+  ).toHaveCount(0);
+  await nav.getByRole('link', { name: 'Music library' }).click();
+  await expect(
+    page
+      .getByRole('region', { name: 'Recently played' })
+      .getByRole('button', { name: 'Night Shore', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Add Second.wav to queue' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Add Second.wav to queue' }),
+  ).toBeDisabled();
+
+  await nav.getByRole('link', { name: 'Playlists' }).click();
+  await page
+    .getByRole('textbox', { name: 'Playlist name', exact: true })
+    .fill('Test mix');
+  await page.getByRole('button', { name: 'Create playlist' }).click();
+  await page.getByRole('checkbox', { name: 'Night Shore' }).check();
+  await page.getByRole('checkbox', { name: 'Second.wav' }).check();
+  await page.getByRole('checkbox', { name: 'Second.wav' }).uncheck();
+  await page
+    .getByRole('textbox', { name: 'New playlist name' })
+    .fill('Renamed mix');
+  await page.getByRole('button', { name: 'Rename playlist' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Renamed mix' }),
+  ).toBeVisible();
+  const fileDownloaded = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export metadata' }).click();
+  const download = await fileDownloaded;
+  const metadata = await readFile(await download.path());
+  expect(JSON.parse(metadata.toString())).toMatchObject({
+    name: 'Renamed mix',
+    tracks: [{ title: 'Night Shore', artist: 'Nóva' }],
+  });
+  await page
+    .getByRole('button', { name: 'Delete playlist Renamed mix' })
+    .click();
+  await expect(
+    page.getByRole('button', { name: 'Renamed mix', exact: true }),
+  ).toHaveCount(0);
+  const importInput = page.getByLabel('Import playlist metadata');
+  await importInput.setInputFiles({
+    name: 'bad.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from('{"broken"'),
+  });
+  await expect(page.getByRole('alert')).toContainText(
+    'Could not import this file',
+  );
+  await importInput.setInputFiles({
+    name: 'playlist.json',
+    mimeType: 'application/json',
+    buffer: metadata,
+  });
+  await expect(page.getByText('Imported 1 track.')).toBeVisible();
+  await expect(
+    page.getByRole('checkbox', { name: 'Night Shore' }),
+  ).toBeChecked();
+  await expect(
+    page.getByRole('checkbox', { name: 'Second.wav' }),
+  ).not.toBeChecked();
+
+  await page.reload();
+  await nav.getByRole('link', { name: 'Music library' }).click();
+  await expect(
+    page
+      .getByRole('region', { name: 'Recently played' })
+      .getByRole('button', { name: 'Night Shore', exact: true }),
+  ).toBeVisible();
+  await nav.getByRole('link', { name: 'Queue', exact: true }).click();
+  await expect(
+    page
+      .getByRole('main')
+      .getByRole('button', { name: 'Second.wav', exact: true }),
+  ).toBeVisible();
+});
+
+test('migrates a version one library in place and handles a later missing file', async ({
+  page,
+}) => {
+  await page.route('**/PulseLite/seed', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<title>Migration fixture</title>',
+    }),
+  );
+  await page.goto('./seed');
+  const wav = tone('Legacy.wav', 550).buffer.toString('base64');
+  await page.evaluate(
+    (base64) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('pulselite-playback', 1);
+        open.onupgradeneeded = () => {
+          const files = open.result.createObjectStore('files');
+          const session = open.result.createObjectStore('session');
+          const bytes = Uint8Array.from(atob(base64), (character) =>
+            character.charCodeAt(0),
+          );
+          files.put(
+            new File([bytes], 'Legacy.wav', { type: 'audio/wav' }),
+            'old-id',
+          );
+          session.put(
+            {
+              queue: [{ id: 'old-id', title: 'Legacy.wav' }],
+              order: ['old-id'],
+              currentId: 'old-id',
+              position: 4,
+              volume: 0.8,
+              shuffle: false,
+              repeat: 'off',
+            },
+            'current',
+          );
+          session.put(
+            { budgetMb: 222, favorites: ['old-id'], playlists: [] },
+            'preferences',
+          );
+        };
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          open.result.close();
+          resolve();
+        };
+      }),
+    wav,
+  );
+  await page.goto('./');
+  const player = page.getByRole('region', { name: 'Playback controls' });
+  const position = player.getByRole('slider', { name: 'Playback position' });
+  await expect(
+    player.getByRole('heading', { name: 'Legacy.wav' }),
+  ).toBeVisible();
+  await expect
+    .poll(() =>
+      position.evaluate((element: HTMLInputElement) => element.valueAsNumber),
+    )
+    .toBeCloseTo(4);
+  await page.getByRole('link', { name: 'Favorites', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Favorite Legacy.wav' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+
+  await page
+    .getByLabel('Add audio files')
+    .setInputFiles(tone('Renamed legacy copy.wav', 550));
+  await expect(
+    page.getByRole('button', { name: 'Add music', exact: true }),
+  ).toBeEnabled();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('pulselite-playback');
+        open.onsuccess = () => {
+          const db = open.result;
+          if (db.version !== 2) {
+            db.close();
+            reject(new Error('Wrong schema version'));
+            return;
+          }
+          const transaction = db.transaction('files', 'readwrite');
+          transaction.objectStore('files').delete('old-id');
+          transaction.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          transaction.onabort = () => {
+            db.close();
+            reject(transaction.error);
+          };
+        };
+        open.onerror = () => reject(open.error);
+      }),
+  );
+  await page.reload();
+  await expect(player.getByRole('status')).toContainText('Audio file missing');
+  await page
+    .getByLabel('Add audio files')
+    .setInputFiles(tone('Legacy.wav', 550));
+  await expect(player.getByRole('status')).toHaveText('Paused');
+});
+
+test('keeps a quota-failed file playable for this tab without a partial catalog record', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.name === 'files')
+        throw new DOMException('Storage quota reached', 'QuotaExceededError');
+      return key === undefined
+        ? put.call(this, value)
+        : put.call(this, value, key);
+    };
+  });
+  await page.goto('./');
+  await page
+    .getByLabel('Add audio files')
+    .setInputFiles(tone('Temporary.wav', 610));
+  const player = page.getByRole('region', { name: 'Playback controls' });
+  await expect(player.getByRole('alert')).toContainText(
+    'Storage is unavailable or full',
+  );
+  await expect(
+    page.getByRole('progressbar', { name: 'Offline tracks saved' }),
+  ).toHaveAttribute('value', '0');
+  await player.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(player.getByRole('status')).toHaveText('Playing');
+  await page.reload();
+  await expect(
+    player.getByRole('heading', { name: 'No track selected' }),
+  ).toBeVisible();
+  await expect(page.getByText('/ 0 tracks saved')).toBeVisible();
 });
