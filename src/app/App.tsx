@@ -13,6 +13,10 @@ import {
 } from '../features/data-budget/DataUsagePanel';
 import type { DataPassport } from '../features/data-budget/data-passport';
 import { defaultMinutes } from '../features/data-budget/budget';
+import {
+  HandoffStatus,
+  TravelPlanner,
+} from '../features/dead-zone/TravelPlanner';
 import { EmptyTracks, TrackList } from '../features/library/TrackList';
 import { OfflinePanel } from '../features/offline-storage/OfflinePanel';
 import type { OfflineCache } from '../features/offline-storage/offline-cache';
@@ -40,6 +44,7 @@ const pages = [
   { id: 'favorites', title: 'Favorites', icon: 'heart' },
   { id: 'now-playing', title: 'Now Playing', icon: 'music' },
   { id: 'queue', title: 'Queue', icon: 'queue' },
+  { id: 'travel', title: 'Travel', icon: 'download' },
   { id: 'settings', title: 'Settings', icon: 'settings' },
 ] as const satisfies readonly { id: string; title: string; icon: IconName }[];
 
@@ -286,6 +291,7 @@ export function App({
             busy={downloading || importing}
           />
           <DownloadStatus cache={offline} />
+          <HandoffStatus controller={controller} />
           <BudgetWarning
             passport={passport}
             cancel={(kind) =>
@@ -427,6 +433,20 @@ export function App({
             />
           )}
           {page.id === 'now-playing' && <NowPlaying controller={controller} />}
+          {page.id === 'travel' && (
+            <TravelPlanner
+              controller={controller}
+              offline={offline}
+              minutes={
+                preferences.travelMinutes ??
+                preferences.listeningMinutes ??
+                defaultMinutes
+              }
+              save={(travelMinutes) =>
+                savePreferences((previous) => ({ ...previous, travelMinutes }))
+              }
+            />
+          )}
           {page.id === 'settings' && (
             <div className="dashboard">
               <div className="stack">

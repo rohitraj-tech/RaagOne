@@ -11,6 +11,7 @@ import { DataPassport } from './features/data-budget/data-passport';
 import { IndexedDbPlaybackStore } from './features/offline-storage/playback-store';
 import { OfflineCache } from './features/offline-storage/offline-cache';
 import { AudioController } from './features/player/audio-controller';
+import type { Track } from './features/player/model';
 import { SourceLoadError } from './features/player/model';
 import { connectMediaSession } from './features/player/media-session';
 import { defaultPreferences } from './features/settings/preferences';
@@ -36,8 +37,19 @@ const passport = new DataPassport(
   currentSessionStorage(),
 );
 const offline = new OfflineCache(storage, canPlay, passport);
+const resolveOffline = (track: Track, signal: AbortSignal) =>
+  track.online
+    ? offline.resolve(track, signal)
+    : library.resolve(track, signal);
 const controller = new AudioController(audio, {
   storage,
+  resolveOffline,
+  isOnline: () => navigator.onLine,
+  onDuration: (id, seconds) => {
+    void storage
+      .saveTrackDuration(id, seconds)
+      .catch(() => controller.reportStorageWarning());
+  },
   onListening: passport.recordListening,
   resolveSource: async (track, signal) => {
     if (!track.online) return library.resolve(track, signal);

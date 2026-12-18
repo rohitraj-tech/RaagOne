@@ -74,6 +74,10 @@ function deferred<T>() {
 function setup(
   saved?: PlaybackSession,
   onListening?: ConstructorParameters<typeof AudioController>[1]['onListening'],
+  handoffOptions: Pick<
+    ConstructorParameters<typeof AudioController>[1],
+    'resolveOffline' | 'isOnline'
+  > = {},
 ) {
   const media = new Media();
   let now = 1;
@@ -93,6 +97,7 @@ function setup(
     random: () => 0,
     now: () => now,
     ...(onListening && { onListening }),
+    ...handoffOptions,
   });
   const state = controller.getSnapshot;
 
@@ -119,6 +124,71 @@ function setup(
 }
 
 describe('audio controller state machine', () => {
+  it('keeps buffered playback after an offline hint and switches only after a media failure', async () => {
+    let onlineNow = true;
+    const resolveOffline = vi.fn(async ({ id }: { id: string }) =>
+      id === 'saved' ? { url: 'blob:saved', release() {} } : null,
+    );
+    const { controller, media, resolveSource, state, storage } = setup(
+      undefined,
+      undefined,
+      {
+        isOnline: () => onlineNow,
+        resolveOffline,
+      },
+    );
+    const online = { authorization: 'user-confirmed' as const, variants: [] };
+    resolveSource.mockResolvedValueOnce({
+      url: 'https://authorized.example/start',
+      bitrateKbps: 64,
+      release() {},
+    });
+    controller.enqueue([
+      { id: 'stream', title: 'Stream', online },
+      { id: 'later', title: 'Later', online },
+      { id: 'saved', title: 'Saved' },
+    ]);
+    controller.setHandoff(true);
+    controller.play();
+    await settle();
+    media.ready();
+    onlineNow = false;
+    media.currentTime = 12;
+    media.emit('timeupdate');
+    expect(state()).toMatchObject({ currentId: 'stream', phase: 'playing' });
+    expect(resolveOffline).not.toHaveBeenCalled();
+
+    media.error = { code: 2 };
+    media.emit('error');
+    await settle();
+    media.ready();
+    expect(state()).toMatchObject({
+      currentId: 'saved',
+      phase: 'playing',
+      handoff: {
+        offlineOnly: true,
+        deferred: [
+          { id: 'stream', position: 12 },
+          { id: 'later', position: 0 },
+        ],
+      },
+    });
+    expect(resolveSource).toHaveBeenCalledTimes(1);
+    expect(storage.save.mock.lastCall?.[0].handoff?.deferred).toEqual(
+      state().handoff.deferred,
+    );
+    controller.recoverDeferred();
+    expect(state().handoff.offlineOnly).toBe(true);
+    onlineNow = true;
+    controller.recoverDeferred();
+    expect(state()).toMatchObject({
+      currentId: 'saved',
+      phase: 'playing',
+      order: ['saved', 'stream', 'later'],
+    });
+    expect(resolveSource).toHaveBeenCalledTimes(1);
+  });
+
   it('counts online listening without counting a seek and pauses near the estimated limit', async () => {
     const report = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
     const { controller, media, resolveSource, state } = setup(

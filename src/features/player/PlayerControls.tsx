@@ -4,6 +4,7 @@ import type { AudioController } from './audio-controller';
 import type { PlaybackIssue, Repeat } from './model';
 
 const descriptions: Record<PlaybackIssue, string> = {
+  'handoff-empty': 'No offline tracks remain in this queue.',
   missing: 'Audio file missing. Add the original file again to play it.',
   'remote-missing': 'The online audio file is no longer available.',
   'data-budget':

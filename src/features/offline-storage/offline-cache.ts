@@ -32,6 +32,7 @@ export class OfflineCache {
     ready: false,
     savedIds: new Set<string>(),
     cachedIds: new Set<string>(),
+    estimatedDurations: new Map<string, number>(),
     bytes: 0,
     settings: defaultOfflineSettings,
     transfer: null as Transfer | null,

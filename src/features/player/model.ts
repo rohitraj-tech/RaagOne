@@ -1,4 +1,5 @@
 import type { OnlineSource } from '../audio-sources/online-source';
+import type { HandoffState } from '../dead-zone/handoff';
 
 export interface Track {
   id: string;
@@ -10,6 +11,7 @@ export interface Track {
   fingerprint?: string;
   addedAt?: number;
   online?: OnlineSource;
+  durationSeconds?: number;
 }
 
 export type Repeat = 'off' | 'all' | 'one';
@@ -23,6 +25,7 @@ export type PlaybackIssue =
   | 'unsupported'
   | 'autoplay'
   | 'data-budget'
+  | 'handoff-empty'
   | 'unavailable';
 
 export interface PlaybackSession {
@@ -30,6 +33,7 @@ export interface PlaybackSession {
   order: readonly string[];
   collectionIds?: readonly string[] | null;
   recentIds?: readonly string[];
+  handoff?: HandoffState;
   currentId: string | null;
   position: number;
   volume: number;
@@ -38,6 +42,7 @@ export interface PlaybackSession {
 }
 
 export interface PlaybackState extends PlaybackSession {
+  handoff: HandoffState;
   phase: PlaybackPhase;
   playRequested: boolean;
   issue: PlaybackIssue | null;

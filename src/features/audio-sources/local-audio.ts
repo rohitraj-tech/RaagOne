@@ -5,6 +5,7 @@ import type {
 import type { AudioSource, Track } from '../player/model';
 import { cleanText, readAudioMetadata } from './audio-metadata';
 import { fingerprint } from './fingerprint';
+import { wavDuration } from './wav-duration';
 
 export class LocalAudioLibrary {
   private readonly temporaryFiles = new Map<string, File>();
@@ -58,12 +59,14 @@ export class LocalAudioLibrary {
       }
 
       const { title, ...tags } = await readAudioMetadata(file);
+      const durationSeconds = await wavDuration(file);
       const track = {
         id: match?.id ?? crypto.randomUUID(),
         title: title ?? match?.title ?? fileName,
         ...tags,
         fileName,
         byteLength: file.size,
+        ...(durationSeconds === undefined ? {} : { durationSeconds }),
         fingerprint: identity,
         addedAt: match?.addedAt ?? Date.now() + entries.length,
       };

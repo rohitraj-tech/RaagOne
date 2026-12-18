@@ -77,6 +77,13 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
           ? checkpoint.position
           : 0,
       recentIds: valid(checkpoint?.recentIds ?? []),
+      ...(checkpoint?.handoff && {
+        handoff: {
+          ...checkpoint.handoff,
+          deferred: checkpoint.handoff.deferred.filter(({ id }) => ids.has(id)),
+          missingIds: valid(checkpoint.handoff.missingIds),
+        },
+      }),
     };
   }
 
@@ -118,6 +125,17 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
     await this.request(catalogStore, 'readwrite', (store) => store.add(track));
   }
 
+  saveTrackDuration(id: string, durationSeconds: number): Promise<void> {
+    return this.transaction([catalogStore], 'readwrite', (tx) => {
+      const catalog = tx.objectStore(catalogStore);
+      const record = catalog.get(id) as IDBRequest<Track | undefined>;
+      record.onsuccess = () => {
+        if (record.result) catalog.put({ ...record.result, durationSeconds });
+      };
+      return () => {};
+    });
+  }
+
   readOfflineSettings(): Promise<OfflineSettings | undefined> {
     return this.request('session', 'readonly', (store) =>
       store.get(settingsKey),
@@ -127,6 +145,7 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
   offlineSnapshot(): Promise<{
     savedIds: Set<string>;
     cachedIds: Set<string>;
+    estimatedDurations: Map<string, number>;
     bytes: number;
     settings: OfflineSettings;
   }> {
@@ -153,6 +172,12 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
               ...entries.map(({ trackId }) => trackId),
             ]),
             cachedIds: new Set(entries.map(({ trackId }) => trackId)),
+            estimatedDurations: new Map(
+              entries.map(({ trackId, audio, variant }) => [
+                trackId,
+                audio.size / (variant.bitrateKbps * 125),
+              ]),
+            ),
             bytes: entries.reduce((total, { audio }) => total + audio.size, 0),
             settings: settings.result ?? defaultOfflineSettings,
           };

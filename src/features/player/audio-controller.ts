@@ -8,6 +8,7 @@ import type {
 } from './model';
 import { shuffleOrder } from './playback-order';
 import { SourceLoadError } from './model';
+import { deferOfflineFailure, initialHandoff } from '../dead-zone/handoff';
 
 const HAVE_METADATA = 1;
 const HAVE_FUTURE_DATA = 3;
@@ -15,6 +16,12 @@ const SAVE_INTERVAL_MS = 5_000;
 
 interface ControllerOptions {
   resolveSource(track: Track, signal: AbortSignal): Promise<AudioSource | null>;
+  resolveOffline?(
+    track: Track,
+    signal: AbortSignal,
+  ): Promise<AudioSource | null>;
+  isOnline?(): boolean;
+  onDuration?(id: string, seconds: number): void;
   storage: PlaybackStorage;
   random?: () => number;
   now?: () => number;
@@ -53,6 +60,7 @@ export class AudioController {
       order: [],
       collectionIds: null,
       recentIds: [],
+      handoff: initialHandoff,
       currentId: null,
       position: 0,
       volume: audio.volume,
@@ -196,7 +204,15 @@ export class AudioController {
     const index = this.state.order.indexOf(id);
     if (index < 0) return;
     const order = this.state.order.filter((entry) => entry !== id);
-    this.update({ order, collectionIds: order });
+    const { handoff } = this.state;
+    this.update({
+      order,
+      collectionIds: order,
+      handoff: {
+        ...handoff,
+        deferred: handoff.deferred.filter((item) => item.id !== id),
+      },
+    });
     if (id === this.state.currentId) {
       const next = order[index] ?? order[index - 1];
       const track = this.state.queue.find((item) => item.id === next);
@@ -317,9 +333,39 @@ export class AudioController {
   updateTrack(track: Track): void {
     this.update({
       queue: this.state.queue.map((item) =>
-        item.id === track.id ? track : item,
+        item.id === track.id ? { ...item, ...track } : item,
       ),
     });
+  }
+
+  setHandoff(enabled: boolean): void {
+    if (this.disposed) return;
+    this.update({
+      handoff: {
+        ...this.state.handoff,
+        enabled,
+        offlineOnly: false,
+        missingIds: [],
+      },
+    });
+    this.flush();
+  }
+
+  recoverDeferred(): void {
+    if (this.disposed || this.options.isOnline?.() === false) return;
+    const { handoff, order, queue, playRequested } = this.state;
+    const ids = handoff.deferred.map(({ id }) => id);
+    const first = queue.find(({ id }) => id === ids[0]);
+    if (!first) return;
+    const deferredIds = new Set(ids);
+    const nextOrder = [...order.filter((id) => !deferredIds.has(id)), ...ids];
+    this.update({
+      order: nextOrder,
+      collectionIds: nextOrder,
+      handoff: { ...handoff, offlineOnly: false },
+    });
+    if (playRequested) this.flush();
+    else void this.loadTrack(first, true);
   }
 
   next(): void {
@@ -387,6 +433,7 @@ export class AudioController {
       order,
       collectionIds = null,
       recentIds = [],
+      handoff,
       currentId,
       volume,
       shuffle,
@@ -400,6 +447,7 @@ export class AudioController {
         order,
         collectionIds,
         recentIds,
+        handoff,
         currentId,
         position,
         volume,
@@ -423,7 +471,8 @@ export class AudioController {
   private async loadTrack(
     track: Track,
     play: boolean,
-    position = 0,
+    position = this.state.handoff.deferred.find(({ id }) => id === track.id)
+      ?.position ?? 0,
   ): Promise<void> {
     const version = ++this.sourceVersion;
     this.cancelPlay();
@@ -445,14 +494,20 @@ export class AudioController {
     const request = new AbortController();
     this.sourceRequest = request;
     try {
-      const source = await this.options.resolveSource(track, request.signal);
+      const offlineOnly =
+        this.state.handoff.enabled &&
+        (this.state.handoff.offlineOnly || this.options.isOnline?.() === false);
+      const resolve = offlineOnly
+        ? this.options.resolveOffline
+        : this.options.resolveSource;
+      const source = (await resolve?.(track, request.signal)) ?? null;
       // Source lookups can finish after a newer selection or disposal.
       if (version !== this.sourceVersion) {
         source?.release();
         return;
       }
       if (!source) {
-        this.fail('missing');
+        this.fail(offlineOnly && track.online ? 'network' : 'missing');
         return;
       }
 
@@ -560,7 +615,12 @@ export class AudioController {
   }
 
   private recoverMedia(): void {
-    if (!this.source || !this.wantsPlayback || this.retriedMedia) {
+    if (
+      !this.source ||
+      !this.wantsPlayback ||
+      this.retriedMedia ||
+      this.state.handoff.enabled
+    ) {
       this.fail('network');
       return;
     }
@@ -579,9 +639,16 @@ export class AudioController {
 
   private skip(direction: 1 | -1, automatic = false): void {
     if (this.disposed) return;
-    const { currentId, order, repeat, queue } = this.state;
+    const { currentId, repeat, queue, handoff } = this.state;
     if (currentId === null) return;
 
+    const blocked = new Set(handoff.enabled ? handoff.missingIds : []);
+    if (handoff.enabled && handoff.offlineOnly) {
+      for (const { id } of handoff.deferred) blocked.add(id);
+    }
+    const order = this.state.order.filter(
+      (id) => id === currentId || !blocked.has(id),
+    );
     const currentIndex = order.indexOf(currentId);
     const index = currentIndex + direction;
     const target =
@@ -649,7 +716,22 @@ export class AudioController {
         this.lastListeningPosition =
           phase === 'playing' ? this.audio.currentTime : null;
       }
-      const { currentId, recentIds = [] } = this.state;
+      const { currentId, recentIds = [], handoff } = this.state;
+      if (
+        phase === 'playing' &&
+        currentId &&
+        (handoff.missingIds.includes(currentId) ||
+          handoff.deferred.some(({ id }) => id === currentId))
+      ) {
+        this.update({
+          handoff: {
+            ...handoff,
+            missingIds: handoff.missingIds.filter((id) => id !== currentId),
+            deferred: handoff.deferred.filter(({ id }) => id !== currentId),
+          },
+        });
+        this.flush();
+      }
       if (phase === 'playing' && currentId && recentIds[0] !== currentId) {
         this.update({
           phase,
@@ -670,6 +752,10 @@ export class AudioController {
       this.state.phase === 'playing'
     ) {
       const wasPlaying = this.wantsPlayback;
+      if (wasPlaying && this.state.handoff.enabled && this.audio.error) {
+        this.onError();
+        return;
+      }
       if (wasPlaying && this.source?.bitrateKbps !== undefined) {
         this.pause();
         return;
@@ -689,6 +775,24 @@ export class AudioController {
       return;
     if (this.pendingSeek !== null && this.seekTo(this.pendingSeek))
       this.pendingSeek = null;
+
+    if (
+      (event?.type === 'durationchange' || event?.type === 'loadedmetadata') &&
+      Number.isFinite(this.audio.duration) &&
+      this.audio.duration > 0
+    ) {
+      const track = this.state.queue.find(
+        ({ id }) => id === this.state.currentId,
+      );
+      if (
+        track &&
+        (track.durationSeconds === undefined ||
+          Math.abs(track.durationSeconds - this.audio.duration) >= 0.5)
+      ) {
+        this.updateTrack({ ...track, durationSeconds: this.audio.duration });
+        this.options.onDuration?.(track.id, this.audio.duration);
+      }
+    }
 
     if (
       event?.type === 'timeupdate' &&
@@ -757,8 +861,39 @@ export class AudioController {
 
   private fail(issue: PlaybackIssue): void {
     const position = this.readPosition();
+    const { handoff, currentId, order, queue } = this.state;
+    const failed = queue.find(({ id }) => id === currentId);
+    if (
+      handoff.enabled &&
+      this.wantsPlayback &&
+      failed &&
+      (issue === 'network' ||
+        issue === 'missing' ||
+        issue === 'remote-missing' ||
+        issue === 'unsupported' ||
+        issue === 'unavailable')
+    ) {
+      const nextHandoff = deferOfflineFailure(handoff, failed, position);
+      this.update({ handoff: nextHandoff });
+      const blocked = new Set([
+        ...nextHandoff.missingIds,
+        ...nextHandoff.deferred.map(({ id }) => id),
+      ]);
+      // The remaining lookups are offline-only. A run of unavailable items
+      // cannot turn into retries against their network sources.
+      const nextId = order
+        .slice(order.indexOf(failed.id) + 1)
+        .find((id) => !blocked.has(id));
+      const next = queue.find(({ id }) => id === nextId);
+      if (next) {
+        void this.loadTrack(next, true);
+        return;
+      }
+      issue = 'handoff-empty';
+    }
     this.cancelPlay();
-    if (this.source?.bitrateKbps !== undefined) this.releaseSource();
+    if (this.source?.bitrateKbps !== undefined || issue === 'handoff-empty')
+      this.releaseSource();
     else this.audio.pause();
     this.update({ phase: 'error', issue, position, seekable: false });
     this.flush();

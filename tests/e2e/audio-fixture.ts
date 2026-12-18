@@ -56,6 +56,7 @@ export async function audioFixture({
     ['/high.wav', wav(16000, 16, durationSeconds)],
   ]);
   const requests: FixtureRequest[] = [];
+  const activeMedia = new Set<ServerResponse>();
   const server = createServer((request, response) => {
     const path = request.url ?? '';
     const range = request.headers.range;
@@ -68,8 +69,10 @@ export async function audioFixture({
       status: undefined,
     } as FixtureRequest;
     requests.push(entry);
+    if (request.method === 'GET') activeMedia.add(response);
     let timer: ReturnType<typeof setTimeout>;
     response.on('close', () => {
+      activeMedia.delete(response);
       entry.closed = true;
       clearTimeout(timer);
     });
@@ -129,6 +132,9 @@ export async function audioFixture({
   return {
     origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     requests,
+    interruptMedia: () => {
+      for (const response of activeMedia) response.destroy();
+    },
     async close() {
       const closed = once(server, 'close');
       server.close();

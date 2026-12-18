@@ -13,6 +13,7 @@ export interface Preferences {
   qualityPreset?: QualityPreset;
   listeningMinutes?: number;
   allowQualityAdjustment?: boolean;
+  travelMinutes?: number;
 }
 
 export const defaultPreferences: Preferences = {
