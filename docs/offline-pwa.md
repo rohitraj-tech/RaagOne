@@ -10,4 +10,4 @@ IndexedDB version 3 adds a managed download store while retaining the existing c
 
 The library marks saved audio as **Available offline**. Playback prefers a compatible saved copy, opened through a Blob URL, before contacting the source. PulseLite refreshes availability after cache changes and when the tab regains focus. A browser can still evict site storage or a user can clear it through browser settings. [Browser storage quotas and eviction](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria)
 
-Browser tests use synthesized audio and a local server with the `/PulseLite/` deployment path. The update test serves two revisions of the built Workbox shell on the same origin, activates the second worker through the UI and checks that a playlist and downloaded audio survive.
+Browser tests use synthesized audio and a local server with the `/RaagOne/` deployment path. The update test serves two revisions of the built Workbox shell on the same origin, activates the second worker through the UI and checks that a playlist and downloaded audio survive.

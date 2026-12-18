@@ -1,0 +1,19 @@
+# Changelog
+
+Release tags use `vMAJOR.MINOR.PATCH`. Candidates add `-rc.N`. Versions follow [Semantic Versioning](https://semver.org/).
+
+## Unreleased
+
+No changes recorded.
+
+## 0.1.0-rc.1 — 2026-12-18
+
+First release candidate for the noncommercial Pages demo. Publication requires approval.
+
+- Added persistent playback, queue controls, local audio import, search, playlists, favorites and playlist metadata transfer.
+- Added authorized progressive playback, Data Passport, offline downloads with explicit consent and Dead-Zone Handoff.
+- Added an installable offline shell, worker update checks, a local data reset and cache integrity checks.
+- Limited track lists to 50 rows per page and reduced overlapping range requests during active slow downloads. See the [performance report](docs/performance-report.md).
+- Added tagged release checks, a manual Pages deployment gate, static file verification, licensing and rollback instructions.
+
+Known limitations include browser-dependent codec support, possible site storage eviction, slow startup on constrained links and no per-user isolation within a shared browser profile. Physical-device validation remains open.
