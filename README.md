@@ -2,12 +2,16 @@
 
 PulseLite is a lightweight, privacy-focused music player for local files and explicitly authorized online audio. It includes a persistent player, search, playlists, favorites and offline access to saved local files.
 
+## Security
+
+See [private vulnerability reporting and scanning](SECURITY.md), the [ASVS threat model and findings](docs/threat-model.md) and the [incident response playbook](docs/incident-response.md). Use a dedicated HTTPS origin and a personal browser profile. Reset PulseLite's local library in Settings before handing a device to another user.
+
 ## Local development
 
 Use Node.js 24 and npm.
 
 ```sh
-npm ci
+npm ci --ignore-scripts
 npm run dev
 ```
 
@@ -25,7 +29,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright builds and previews the app under `/PulseLite/` and checks the offline shell in desktop and mobile Chromium profiles.
+Playwright builds into `dist-e2e/` under `/PulseLite/` with a loopback exception for synthetic audio fixtures and checks the offline shell in desktop and mobile Chromium profiles. Only `dist/` is intended for release.
 Set `PULSELITE_TEST_BROWSER_CHANNEL=chrome` in your shell to use an installed Google Chrome instead of Playwright's bundled Chromium.
 
 ## GitHub Pages

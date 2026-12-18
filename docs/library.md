@@ -1,5 +1,9 @@
 # Local library and playlists
 
+Choose only audio you own or have permission to use. Each selection processes the first 500 files within a 1 GiB total budget. PulseLite checks extensions and container headers before hashing and reports skipped files. See the [format and privacy limits](threat-model.md). A valid header does not guarantee that a browser can decode the file.
+
+On shared devices use separate browser profiles. **Settings → Reset local data** requires confirmation and removes the entire PulseLite database. Close other PulseLite tabs first. Playlist exports and original files remain on disk.
+
 IndexedDB schema version 2 adds a track catalog with a unique fingerprint index. The upgrade copies version 1 track records from the playback checkpoint while keeping their IDs, saved audio, queue order, playback position, and preferences. Playback checkpoints now store queue and history separately from the catalog. Audio bytes and catalog records are written together in a single transaction. If a transaction fails, selected files remain available for the current tab and are excluded from the saved offline count. [IndexedDB transactions and upgrades](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API/Using_IndexedDB)
 
 Imports hash file bytes in fixed-size chunks. A renamed byte-identical file reuses its existing record. For migrated records without fingerprints, imports check the bytes of same-size candidates before attaching a fingerprint to the existing ID. Files with the same tags but different bytes remain separate. If a fingerprinted file is missing, reimporting its bytes restores the original record and any references. Audio files stay on the device.
