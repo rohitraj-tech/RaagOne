@@ -179,6 +179,10 @@ export function PlaylistsView({
               </button>
             </div>
           </div>
+          <p>
+            Exports include names, tags and file fingerprints. Titles may
+            contain filenames. Review the JSON before sharing it.
+          </p>
           <form
             key={active.id + active.name}
             className="inline-form"

@@ -36,6 +36,37 @@ async function start(page: Page, title: string) {
     .click();
 }
 
+test('a stale tab cannot start a download after another tab revokes permission', async ({
+  page,
+  context,
+}) => {
+  const fixture = await audioFixture({ latencyMs: 0, bytesPerSecond: 65536 });
+  try {
+    await page.goto('./#library');
+    await source(page, fixture.origin, 'Consent tone');
+    const other = await context.newPage();
+    await other.goto('./#library');
+    await other
+      .getByRole('checkbox', {
+        name: 'Permission to save Consent tone offline',
+      })
+      .click();
+    await expect(
+      other.getByRole('button', {
+        name: 'Download Consent tone',
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await start(page, 'Consent tone');
+    await expect(page.getByRole('alert')).toContainText(
+      'Permission to save this track is no longer available.',
+    );
+    expect(fixture.requests).toHaveLength(0);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('requires offline consent and plays a completed copy after an offline reload', async ({
   page,
   context,

@@ -69,6 +69,12 @@ describe('online source authorization and selection', () => {
     'https://user:pass@audio.example/a',
     'https://audio.example/a?token=abc',
     'https://audio.example/a#frag',
+    'https:audio.example/a',
+    'https://audio.example\\elsewhere',
+    'https://audio.example/\u202eclip',
+    'https://audio.example/a?',
+    'https://audio.example/a#',
+    'https://audio.example/\0a',
     'http://127.0.0.1/a',
   ])('rejects %s', (url) => {
     expect(() =>

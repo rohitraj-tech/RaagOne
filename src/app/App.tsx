@@ -68,6 +68,7 @@ export function App({
   offline,
   initialPreferences,
   passport,
+  resetLocalData,
 }: {
   controller: AudioController;
   library: LocalAudioLibrary;
@@ -75,6 +76,7 @@ export function App({
   offline: OfflineCache;
   initialPreferences: Preferences;
   passport: DataPassport;
+  resetLocalData: () => Promise<void>;
 }) {
   const page = useSyncExternalStore(subscribeToPage, readPage);
   const tracks = useSyncExternalStore(
@@ -166,7 +168,7 @@ export function App({
             ? `${duplicates} duplicate ${duplicates === 1 ? 'file' : 'files'} skipped.`
             : '',
           skipped
-            ? `${skipped} empty ${skipped === 1 ? 'file' : 'files'} skipped.`
+            ? `${skipped} ${skipped === 1 ? 'file' : 'files'} skipped. Check audio format and batch limits (500 files, 1 GiB).`
             : '',
         ]
           .filter(Boolean)
@@ -473,6 +475,22 @@ export function App({
                   }
                 />
                 <OfflineSettingsPanel cache={offline} />
+                <section className="content-panel stack">
+                  <h2>Privacy on this device</h2>
+                  <p>
+                    Anyone using this browser profile can open your library.
+                    Reset removes PulseLite’s stored audio, playlists, history,
+                    data usage and settings. Original files, exported JSON and
+                    the installed app stay on your device.
+                  </p>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => void resetLocalData()}
+                  >
+                    Reset local data
+                  </button>
+                </section>
               </div>
               {storagePanels}
             </div>

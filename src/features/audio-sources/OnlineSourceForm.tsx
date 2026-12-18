@@ -97,7 +97,8 @@ export function OnlineSourceForm({
         <p>
           Use direct audio-only links provided by a host that permits
           cross-origin playback. PulseLite requests the selected variant when
-          you press Play.
+          you press Play. Use public links without secrets, including in the
+          path. The audio host can see your IP address.
         </p>
         <label>
           Online audio title
@@ -115,6 +116,7 @@ export function OnlineSourceForm({
               Audio URL
               <input
                 type="url"
+                autoComplete="off"
                 required
                 maxLength={2048}
                 value={variant.url}

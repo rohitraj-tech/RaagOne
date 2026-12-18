@@ -78,7 +78,7 @@ export class DataPassport {
   constructor(
     preferences: Preferences,
     readonly canPlay: (type: string) => string,
-    private readonly storage?: Storage,
+    private storage: Storage | undefined = undefined,
   ) {
     this.ledger = restore(storage);
     this.state = {
@@ -90,6 +90,13 @@ export class DataPassport {
   }
 
   getSnapshot = () => this.state;
+
+  clearSession(): void {
+    // An aborted download can still call flush from its finally block.
+    const storage = this.storage;
+    this.storage = undefined;
+    storage?.removeItem(sessionKey);
+  }
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);

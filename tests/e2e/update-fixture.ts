@@ -1,11 +1,12 @@
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 
 const base = '/PulseLite/';
-const dist = resolve('dist');
+const dist = resolve('dist-e2e');
 const types: Record<string, string> = {
   '.html': 'text/html',
   '.js': 'application/javascript',
@@ -17,6 +18,11 @@ const types: Record<string, string> = {
 
 export async function updateFixture() {
   let updated = false;
+  let mismatch = false;
+  const nextShell = (
+    await readFile(resolve(dist, 'index.html'), 'utf8')
+  ).replace('</head>', '<meta name="fixture-build" content="updated"></head>');
+  const digest = createHash('sha384').update(nextShell).digest('base64');
   const server = createServer(async (request, response) => {
     const path = new URL(request.url ?? '/', 'http://localhost').pathname;
     const name = path.slice(base.length) || 'index.html';
@@ -29,20 +35,15 @@ export async function updateFixture() {
       const data = await readFile(target);
       let body: string | Buffer = data;
       if (updated && name === 'index.html') {
-        body = data
-          .toString()
-          .replace(
-            '</head>',
-            '<meta name="fixture-build" content="updated"></head>',
-          );
+        body = mismatch ? nextShell + '<!-- mismatched build -->' : nextShell;
       }
       if (updated && name === 'sw.js') {
         // Revise the precache entry so Workbox installs a new HTML shell.
         body = data
           .toString()
           .replace(
-            /(url:"index\.html",revision:")[a-f0-9]+/,
-            '$1fixture-build-2',
+            /(url:"index\.html",revision:")[a-f0-9]+(",integrity:"sha384-)[^"]+/,
+            `$1fixture-build-2$2${digest}`,
           );
         if (body === data.toString())
           throw new Error('Worker did not include a versioned shell.');
@@ -61,8 +62,9 @@ export async function updateFixture() {
   await once(server, 'listening');
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}${base}`,
-    publishUpdate: () => {
+    publishUpdate: (wrongBytes = false) => {
       updated = true;
+      mismatch = wrongBytes;
     },
     async close() {
       const closed = once(server, 'close');

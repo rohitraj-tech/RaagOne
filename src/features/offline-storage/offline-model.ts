@@ -1,4 +1,8 @@
-import type { AudioVariant } from '../audio-sources/online-source';
+import {
+  validateOnlineSource,
+  type AudioVariant,
+} from '../audio-sources/online-source';
+import type { Track } from '../player/model';
 
 export const mebibyte = 1024 * 1024;
 export const maxDownloadBytes = 32 * mebibyte;
@@ -19,6 +23,35 @@ export interface OfflineEntry {
   variant: AudioVariant;
   audio: Blob;
   lastUsedAt: number;
+}
+
+export function authorizedCopy(
+  track: Track | undefined,
+  entry: OfflineEntry,
+  appOrigin: string,
+): boolean {
+  if (
+    !track?.online ||
+    track.id !== entry.trackId ||
+    track.online.offlineAllowed !== true ||
+    !(entry.audio instanceof Blob) ||
+    !entry.audio.size ||
+    entry.audio.size > maxDownloadBytes ||
+    entry.audio.type !== entry.variant?.type
+  )
+    return false;
+  try {
+    const source = validateOnlineSource(
+      track.online.variants,
+      track.online.authorization === 'user-confirmed',
+      appOrigin,
+    );
+    return source.variants.some((variant) =>
+      matchingVariant(entry.variant, variant),
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function matchingVariant(

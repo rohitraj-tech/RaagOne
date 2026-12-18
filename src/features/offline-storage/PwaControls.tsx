@@ -35,7 +35,10 @@ export function PwaControls({
     if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       const base = new URL(import.meta.env.BASE_URL, window.location.origin);
       void navigator.serviceWorker
-        .register(new URL('sw.js', base), { scope: base.pathname })
+        .register(new URL('sw.js', base), {
+          scope: base.pathname,
+          updateViaCache: 'none',
+        })
         .then((worker) => {
           if (signal.aborted) return;
           const watch = () => {

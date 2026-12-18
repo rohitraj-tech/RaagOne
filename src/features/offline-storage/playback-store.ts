@@ -1,8 +1,8 @@
 import type { PlaybackSession, PlaybackStorage, Track } from '../player/model';
 import { defaultPreferences, type Preferences } from '../settings/preferences';
 import {
+  authorizedCopy,
   defaultOfflineSettings,
-  matchingVariant,
   maxCacheMiB,
   maxDownloadBytes,
   mebibyte,
@@ -23,11 +23,27 @@ export interface LibraryImport {
 
 export class IndexedDbPlaybackStore implements PlaybackStorage {
   private database: Promise<IDBDatabase> | undefined;
+  private closedForReset = false;
 
   constructor(
     private readonly factory: IDBFactory,
     private readonly name = 'pulselite-playback',
+    private readonly onExternalReset?: () => void,
   ) {}
+
+  async deleteLocalData(onBlocked: () => void): Promise<void> {
+    // Stop pending imports and playback checkpoints from reopening a fresh
+    // database after deletion. The other tabs receive a versionchange event.
+    this.closedForReset = true;
+    const db = await this.database?.catch(() => undefined);
+    db?.close();
+    return new Promise((resolve, reject) => {
+      const request = this.factory.deleteDatabase(this.name);
+      request.onblocked = onBlocked;
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => resolve();
+    });
+  }
 
   async restore(): Promise<PlaybackSession | undefined> {
     const { checkpoint, tracks } = await this.transaction(
@@ -150,10 +166,13 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
     settings: OfflineSettings;
   }> {
     return this.transaction(
-      ['files', downloadsStore, 'session'],
+      ['files', downloadsStore, 'session', catalogStore],
       'readonly',
       (tx) => {
         const locals = tx.objectStore('files').getAllKeys();
+        const tracks = tx.objectStore(catalogStore).getAll() as IDBRequest<
+          Track[]
+        >;
         const cached = tx.objectStore(downloadsStore).getAll() as IDBRequest<
           OfflineEntry[]
         >;
@@ -161,8 +180,15 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
           .objectStore('session')
           .get(settingsKey) as IDBRequest<OfflineSettings | undefined>;
         return () => {
-          const entries = cached.result.filter(
-            ({ audio }) => audio instanceof Blob && audio.size > 0,
+          const catalog = new Map(
+            tracks.result.map((track) => [track.id, track]),
+          );
+          const entries = cached.result.filter((entry) =>
+            authorizedCopy(
+              catalog.get(entry.trackId),
+              entry,
+              window.location.origin,
+            ),
           );
           return {
             savedIds: new Set([
@@ -257,14 +283,7 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
         cached.onsuccess = () => {
           try {
             signal.throwIfAborted();
-            const online = track.result?.online;
-            if (
-              online?.authorization !== 'user-confirmed' ||
-              online.offlineAllowed !== true ||
-              !online.variants.some((variant) =>
-                matchingVariant(entry.variant, variant),
-              )
-            ) {
+            if (!authorizedCopy(track.result, entry, window.location.origin)) {
               throw new Error(
                 'Permission for this offline copy is no longer available.',
               );
@@ -296,19 +315,37 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
   }
 
   readDownload(id: string): Promise<OfflineEntry | undefined> {
-    return this.transaction([downloadsStore], 'readwrite', (tx) => {
-      const store = tx.objectStore(downloadsStore);
-      const request = store.get(id) as IDBRequest<OfflineEntry | undefined>;
-      request.onsuccess = () => {
-        // Updating the eviction timestamp is best effort. The caller can still
-        // read the existing audio if this write fails.
-        if (request.result)
-          store.put({ ...request.result, lastUsedAt: Date.now() });
-      };
-      return () => request.result;
-    }).catch(() =>
-      this.request(downloadsStore, 'readonly', (store) => store.get(id)),
-    );
+    // Other tabs can revoke consent. Check the catalog in the same transaction
+    // as the Blob, even if the best-effort LRU update fails.
+    const read = (mode: IDBTransactionMode) =>
+      this.transaction([downloadsStore, catalogStore], mode, (tx) => {
+        const store = tx.objectStore(downloadsStore);
+        const track = tx.objectStore(catalogStore).get(id) as IDBRequest<
+          Track | undefined
+        >;
+        const request = store.get(id) as IDBRequest<OfflineEntry | undefined>;
+        let result: OfflineEntry | undefined;
+        request.onsuccess = () => {
+          if (
+            !request.result ||
+            !authorizedCopy(
+              track.result,
+              request.result,
+              window.location.origin,
+            )
+          )
+            return;
+          result = request.result;
+          if (mode === 'readwrite')
+            store.put({ ...result, lastUsedAt: Date.now() });
+        };
+        return () => result;
+      });
+    return read('readwrite').catch(() => read('readonly'));
+  }
+
+  readTrack(id: string): Promise<Track | undefined> {
+    return this.request(catalogStore, 'readonly', (store) => store.get(id));
   }
 
   async removeDownload(id?: string): Promise<void> {
@@ -397,6 +434,8 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
   }
 
   private open(): Promise<IDBDatabase> {
+    if (this.closedForReset)
+      return Promise.reject(new Error('Storage reset in progress.'));
     this.database ??= new Promise<IDBDatabase>((resolve, reject) => {
       const request = this.factory.open(this.name, schemaVersion);
       let blocked = false;
@@ -456,9 +495,17 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
           database.close();
           return;
         }
-        database.onversionchange = database.onclose = () => {
+        database.onclose = () => {
           database.close();
           this.database = undefined;
+        };
+        database.onversionchange = (event) => {
+          database.close();
+          this.database = undefined;
+          if (event.newVersion === null) {
+            this.closedForReset = true;
+            this.onExternalReset?.();
+          }
         };
         resolve(database);
       };

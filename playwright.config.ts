@@ -19,7 +19,7 @@ export default defineConfig({
   webServer: {
     command:
       'npm run build && npm run preview -- --host 127.0.0.1 --port 4173 --strictPort',
-    env: { PULSELITE_BASE_PATH: basePath },
+    env: { PULSELITE_BASE_PATH: basePath, PULSELITE_E2E: '1' },
     url: origin + basePath,
   },
 });

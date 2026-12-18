@@ -1,4 +1,7 @@
 import tailwindcss from '@tailwindcss/vite';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -10,14 +13,42 @@ export default defineConfig(({ command, mode }) => {
     env.PULSELITE_BASE_PATH,
     command === 'build' ? process.env.GITHUB_REPOSITORY : undefined,
   );
+  // Only Playwright's local audio fixture needs cross-port HTTP in a build.
+  const testing = process.env.PULSELITE_E2E === '1';
+  const outDir = testing ? 'dist-e2e' : 'dist';
+  const mediaHosts = testing ? 'https: http://127.0.0.1:*' : 'https:';
+  const policy = [
+    "default-src 'self'",
+    "script-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-src 'none'",
+    "worker-src 'self'",
+    `connect-src 'self' ${mediaHosts}`,
+    `media-src 'self' blob: ${mediaHosts}`,
+  ].join('; ');
 
   return {
     base,
+    build: { outDir },
     plugins: [
+      {
+        name: 'pulselite-production-csp',
+        apply: 'build',
+        transformIndexHtml: () => [
+          {
+            tag: 'meta',
+            attrs: { 'http-equiv': 'Content-Security-Policy', content: policy },
+            injectTo: 'head-prepend',
+          },
+        ],
+      },
       react(),
       tailwindcss(),
       VitePWA({
         registerType: 'prompt',
+        includeManifestIcons: false,
         injectRegister: false,
         scope: base,
         manifest: {
@@ -38,7 +69,28 @@ export default defineConfig(({ command, mode }) => {
         workbox: {
           cleanupOutdatedCaches: true,
           clientsClaim: true,
-          globPatterns: ['**/*.{html,js,css,png,webp,webmanifest}'],
+          globPatterns: [
+            'index.html',
+            'manifest.webmanifest',
+            'icon-{192,512}.png',
+            'assets/*.{js,css,webp}',
+          ],
+          // Workbox revisions invalidate old keys. Integrity checks also reject
+          // unexpected bytes when the worker fetches a new shell for installation.
+          manifestTransforms: [
+            async (entries) => ({
+              manifest: await Promise.all(
+                entries.map(async (entry) => {
+                  const bytes = await readFile(join(outDir, entry.url));
+                  const digest = createHash('sha384')
+                    .update(bytes)
+                    .digest('base64');
+                  return { ...entry, integrity: `sha384-${digest}` };
+                }),
+              ),
+              warnings: [],
+            }),
+          ],
           navigateFallback: 'index.html',
         },
       }),

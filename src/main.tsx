@@ -20,7 +20,9 @@ import './styles.css';
 const container = document.getElementById('root');
 if (!container) throw new Error('PulseLite could not find its app root.');
 
-const storage = new IndexedDbPlaybackStore(window.indexedDB);
+const storage = new IndexedDbPlaybackStore(window.indexedDB, undefined, () => {
+  stopForReset('PulseLite data is being reset in another tab. Close this tab.');
+});
 const library = new LocalAudioLibrary(storage);
 const audio = new Audio();
 function currentSessionStorage(): Storage | undefined {
@@ -95,6 +97,40 @@ const disconnectMediaSession = connectMediaSession(
 );
 const root = createRoot(container);
 
+function stopForReset(message: string) {
+  lifecycle.abort();
+  offline.cancel();
+  disconnectMediaSession();
+  controller.dispose();
+  root.render(<p role="status">{message}</p>);
+  passport.clearSession();
+}
+
+async function resetLocalData() {
+  if (
+    !window.confirm(
+      'Permanently delete PulseLite library copies, downloads, playlists, listening history and settings from this browser? This stops playback in open PulseLite tabs.',
+    )
+  )
+    return;
+  try {
+    stopForReset('Resetting PulseLite data…');
+    await storage.deleteLocalData(() => {
+      root.render(
+        <p role="status">Close other PulseLite tabs to finish the reset.</p>,
+      );
+    });
+    window.location.reload();
+  } catch {
+    root.render(
+      <p role="alert">
+        Reset could not finish. Close PulseLite tabs and clear this site’s data
+        in browser settings. That may also affect other apps on this origin.
+      </p>,
+    );
+  }
+}
+
 document.addEventListener(
   'visibilitychange',
   () => {
@@ -130,6 +166,7 @@ void Promise.all([controller.restore(), preferences]).then(
           offline={offline}
           initialPreferences={savedPreferences ?? defaultPreferences}
           passport={passport}
+          resetLocalData={resetLocalData}
         />
       </StrictMode>,
     );

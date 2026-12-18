@@ -150,7 +150,8 @@ test('shows an unsupported-format error and can switch to a valid local file', a
     {
       name: 'Invalid.wav',
       mimeType: 'audio/wav',
-      buffer: Buffer.from('Invalid audio fixture'),
+      // A recognized container with a truncated body still reaches the decoder.
+      buffer: tone('Invalid.wav', 440).buffer.subarray(0, 12),
     },
     tone('Valid.wav', 440),
   ]);

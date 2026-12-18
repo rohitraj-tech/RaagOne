@@ -9,8 +9,8 @@ import type { DataPassport } from '../data-budget/data-passport';
 import { SourceLoadError, type AudioSource, type Track } from '../player/model';
 import { downloadAudio } from './download-audio';
 import {
+  authorizedCopy,
   defaultOfflineSettings,
-  matchingVariant,
   maxDownloadBytes,
   mebibyte,
   type OfflineSettings,
@@ -93,9 +93,15 @@ export class OfflineCache {
         throw new Error('Connect to the internet to download this track.');
       if (settings.limitMiB <= 0)
         throw new Error('Set a positive offline cache limit in Settings.');
+      const saved = await this.store.readTrack(track.id);
+      operation.signal.throwIfAborted();
+      if (saved?.online?.offlineAllowed !== true)
+        throw new Error(
+          'Permission to save this track is no longer available.',
+        );
       const source = validateOnlineSource(
-        track.online.variants,
-        track.online.authorization === 'user-confirmed',
+        saved.online.variants,
+        saved.online.authorization === 'user-confirmed',
         window.location.origin,
       );
       const variant = chooseVariant(source.variants, 'saver', this.canPlay);
@@ -236,19 +242,19 @@ export class OfflineCache {
     track: Track,
     signal: AbortSignal,
   ): Promise<AudioSource | null> {
-    if (track.online?.offlineAllowed !== true) return null;
+    if (
+      track.online?.offlineAllowed !== true ||
+      track.online.authorization !== 'user-confirmed'
+    )
+      return null;
     const entry = await this.store
       .readDownload(track.id)
       .catch(() => undefined);
     signal.throwIfAborted();
     if (
       !entry ||
-      !(entry.audio instanceof Blob) ||
-      entry.audio.size <= 0 ||
-      !this.canPlay(entry.variant.type) ||
-      !track.online.variants.some((variant) =>
-        matchingVariant(entry.variant, variant),
-      )
+      !authorizedCopy(track, entry, window.location.origin) ||
+      !this.canPlay(entry.variant.type)
     )
       return null;
     const url = URL.createObjectURL(entry.audio);

@@ -52,7 +52,13 @@ export function validateOnlineSource(
   const urls = new Set<string>();
   const clean = variants.map((variant) => {
     const value = variant.url.trim();
-    if (/\s/.test(value) || value.length > 2048)
+    // URL() tolerates missing slashes, backslashes and invisible characters.
+    // Reject ambiguous input before it can be normalized to a different target.
+    if (
+      !/^https?:\/\/[^/\\]/i.test(value) ||
+      /[\s\p{Cc}\p{Cf}\\?#]/u.test(value) ||
+      value.length > 2048
+    )
       throw new Error('Use a valid direct audio URL.');
     const url = new URL(value);
     const localDevelopment =
@@ -83,7 +89,11 @@ export function validateOnlineSource(
     if (urls.has(url.href))
       throw new Error('Each bitrate variant needs a different URL.');
     urls.add(url.href);
-    return { ...variant, url: url.href };
+    return {
+      type: variant.type,
+      bitrateKbps: variant.bitrateKbps,
+      url: url.href,
+    };
   });
   return { authorization: 'user-confirmed', variants: clean };
 }

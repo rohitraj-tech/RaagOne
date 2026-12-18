@@ -5,6 +5,7 @@ import type {
 import type { AudioSource, Track } from '../player/model';
 import { cleanText, readAudioMetadata } from './audio-metadata';
 import { fingerprint } from './fingerprint';
+import { hasAudioHeader, maxImportBytes, maxImportFiles } from './local-format';
 import { wavDuration } from './wav-duration';
 
 export class LocalAudioLibrary {
@@ -22,13 +23,15 @@ export class LocalAudioLibrary {
     );
     const seen = new Set<string>();
     let duplicates = 0;
-    let skipped = 0;
+    let skipped = Math.max(0, files.length - maxImportFiles);
+    let remaining = maxImportBytes;
 
-    for (const file of files) {
-      if (file.size === 0) {
+    for (const file of files.slice(0, maxImportFiles)) {
+      if (file.size > remaining || !(await hasAudioHeader(file))) {
         skipped += 1;
         continue;
       }
+      remaining -= file.size;
       const identity = await fingerprint(file);
       if (seen.has(identity)) {
         duplicates += 1;
@@ -107,7 +110,11 @@ export class LocalAudioLibrary {
       (await this.store.readFile(track.id));
     if (!file) return null;
     signal?.throwIfAborted();
-    const url = URL.createObjectURL(file);
+    // Keep even legacy files with an untrusted MIME type inert as Blob URLs.
+    const type = file.type.startsWith('audio/')
+      ? file.type
+      : 'application/octet-stream';
+    const url = URL.createObjectURL(file.slice(0, file.size, type));
     return { url, release: () => URL.revokeObjectURL(url) };
   }
 }
