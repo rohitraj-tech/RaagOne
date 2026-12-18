@@ -806,6 +806,7 @@ p {
 }
 
 .online-form :is(input:not([type='checkbox']), select),
+.track-page,
 .online-quality select {
   min-width: 0;
   padding: 8px;

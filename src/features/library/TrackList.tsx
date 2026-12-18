@@ -1,6 +1,8 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Track } from '../player/model';
 import { Icon } from '../../shared/components/Icon';
+
+const pageSize = 50;
 
 export function TrackList({
   tracks,
@@ -23,50 +25,96 @@ export function TrackList({
 }) {
   const List = ordered ? 'ol' : 'ul';
   const liked = new Set(favorites);
+  const [requestedPage, setPage] = useState(0);
+  const pages = Math.ceil(tracks.length / pageSize);
+  // Removing the last item on a page must leave a reachable, non-empty list.
+  const page = Math.max(0, Math.min(requestedPage, pages - 1));
+  const offset = page * pageSize;
   return (
-    <List className="track-list">
-      {tracks.map((track, index) => (
-        <li className="track-row" key={track.id}>
-          {ordered && (
-            <span className="queue-index" aria-hidden="true">
-              {String(index + 1).padStart(2, '0')}
-            </span>
-          )}
+    <>
+      {pages > 1 && (
+        <div className="row-actions" role="group" aria-label="Track pages">
           <button
-            className="track-button"
             type="button"
-            aria-label={track.title}
-            aria-current={track.id === currentId ? 'true' : undefined}
-            onClick={() => play(track.id)}
+            className="secondary-button"
+            disabled={!page}
+            onClick={() => setPage(page - 1)}
           >
-            <span className="track-art">
-              <Icon
-                name={track.id === currentId ? 'pulse' : 'music'}
-                size={19}
-              />
-            </span>
-            <span className="track-description">
-              <span>{track.title}</span>
-              <small>
-                {[track.artist, track.album].filter(Boolean).join(' · ') ||
-                  (track.online ? 'Online audio' : 'Local audio')}
-              </small>
-              {offlineIds?.has(track.id) && <small>Available offline</small>}
-            </span>
+            Previous page
           </button>
+          <select
+            className="track-page"
+            aria-label="Track page"
+            value={page}
+            onChange={(event) => setPage(Number(event.currentTarget.value))}
+          >
+            {Array.from({ length: pages }, (_, index) => (
+              <option key={index} value={index}>
+                {index * pageSize + 1}–
+                {Math.min((index + 1) * pageSize, tracks.length)} of{' '}
+                {tracks.length}
+              </option>
+            ))}
+          </select>
           <button
-            className="icon-button favorite-button"
             type="button"
-            aria-label={`Favorite ${track.title}`}
-            aria-pressed={liked.has(track.id)}
-            onClick={() => toggleFavorite(track.id)}
+            className="secondary-button"
+            disabled={page === pages - 1}
+            onClick={() => setPage(page + 1)}
           >
-            <Icon name="heart" size={19} />
+            Next page
           </button>
-          {actions?.(track, index)}
-        </li>
-      ))}
-    </List>
+        </div>
+      )}
+      <List className="track-list">
+        {tracks.slice(offset, offset + pageSize).map((track, index) => (
+          <li
+            className="track-row"
+            key={track.id}
+            aria-posinset={offset + index + 1}
+            aria-setsize={tracks.length}
+          >
+            {ordered && (
+              <span className="queue-index" aria-hidden="true">
+                {String(offset + index + 1).padStart(2, '0')}
+              </span>
+            )}
+            <button
+              className="track-button"
+              type="button"
+              aria-label={track.title}
+              aria-current={track.id === currentId ? 'true' : undefined}
+              onClick={() => play(track.id)}
+            >
+              <span className="track-art">
+                <Icon
+                  name={track.id === currentId ? 'pulse' : 'music'}
+                  size={19}
+                />
+              </span>
+              <span className="track-description">
+                <span>{track.title}</span>
+                <small>
+                  {[track.artist, track.album].filter(Boolean).join(' · ') ||
+                    (track.online ? 'Online audio' : 'Local audio')}
+                </small>
+                {offlineIds?.has(track.id) && <small>Available offline</small>}
+              </span>
+            </button>
+            <button
+              className="icon-button favorite-button"
+              type="button"
+              aria-label={`Favorite ${track.title}`}
+              aria-pressed={liked.has(track.id)}
+              onClick={() => toggleFavorite(track.id)}
+            >
+              <Icon name="heart" size={19} />
+            </button>
+            {actions?.(track, offset + index)}
+          </li>
+        ))}
+      </List>
+    </>
   );
 }
 

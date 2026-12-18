@@ -38,6 +38,7 @@ export function LibrarySearch({
       </p>
       {matching.length ? (
         <TrackList
+          key={term}
           tracks={matching}
           favorites={favorites}
           play={play}
