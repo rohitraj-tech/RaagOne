@@ -3,7 +3,11 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 
 // Synthesize both audio-only variants locally. They contain the same 220 Hz tone.
-function wav(rate: number, bits: 8 | 16, durationSeconds: number): Buffer {
+export function wav(
+  rate: number,
+  bits: 8 | 16,
+  durationSeconds: number,
+): Buffer {
   const bytesPerSample = bits / 8;
   const samples = rate * durationSeconds;
   const result = Buffer.alloc(44 + samples * bytesPerSample);

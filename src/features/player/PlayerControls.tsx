@@ -6,6 +6,8 @@ import type { PlaybackIssue, Repeat } from './model';
 const descriptions: Record<PlaybackIssue, string> = {
   missing: 'Audio file missing. Add the original file again to play it.',
   'remote-missing': 'The online audio file is no longer available.',
+  'data-budget':
+    'Estimated budget is nearly used. Press Play to review your options.',
   network: 'The audio connection failed. Try playback again.',
   unsupported: 'This audio could not be decoded. Try a supported format.',
   autoplay: 'Your browser blocked playback. Press Play to try again.',

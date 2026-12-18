@@ -5,11 +5,13 @@ import { LocalAudioLibrary } from './features/audio-sources/local-audio';
 import {
   networkHints,
   prepareOnlineAudio,
-  type QualityPreset,
+  validateOnlineSource,
 } from './features/audio-sources/online-source';
+import { DataPassport } from './features/data-budget/data-passport';
 import { IndexedDbPlaybackStore } from './features/offline-storage/playback-store';
 import { OfflineCache } from './features/offline-storage/offline-cache';
 import { AudioController } from './features/player/audio-controller';
+import { SourceLoadError } from './features/player/model';
 import { connectMediaSession } from './features/player/media-session';
 import { defaultPreferences } from './features/settings/preferences';
 import './styles.css';
@@ -20,21 +22,59 @@ if (!container) throw new Error('PulseLite could not find its app root.');
 const storage = new IndexedDbPlaybackStore(window.indexedDB);
 const library = new LocalAudioLibrary(storage);
 const audio = new Audio();
-const offline = new OfflineCache(storage, (type) => audio.canPlayType(type));
-let qualityPreset: QualityPreset = 'auto';
+function currentSessionStorage(): Storage | undefined {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+const canPlay = (type: string) => audio.canPlayType(type);
+const passport = new DataPassport(
+  defaultPreferences,
+  canPlay,
+  currentSessionStorage(),
+);
+const offline = new OfflineCache(storage, canPlay, passport);
 const controller = new AudioController(audio, {
   storage,
-  resolveSource: async (track, signal) =>
-    track.online
-      ? ((await offline.resolve(track, signal)) ??
-        prepareOnlineAudio(track.online, {
-          preset: qualityPreset,
-          connection: networkHints(navigator),
-          canPlay: (type) => audio.canPlayType(type),
-          signal,
-          appOrigin: window.location.origin,
-        }))
-      : library.resolve(track, signal),
+  onListening: passport.recordListening,
+  resolveSource: async (track, signal) => {
+    if (!track.online) return library.resolve(track, signal);
+    const local = await offline.resolve(track, signal);
+    if (local) return local;
+    const appOrigin = window.location.origin;
+    const source = validateOnlineSource(
+      track.online.variants,
+      track.online.authorization === 'user-confirmed',
+      appOrigin,
+    );
+    const compatible = source.variants.filter(({ type }) =>
+      Boolean(canPlay(type)),
+    );
+    const connection = networkHints(navigator);
+    const preferred = passport.choosePreferred(compatible, connection);
+    if (!preferred) throw new SourceLoadError('unsupported');
+    const { variant, override } = await passport.chooseStream(
+      track.title,
+      preferred,
+      compatible,
+      signal,
+    );
+    signal.throwIfAborted();
+    passport.markNetwork();
+    const playable = await prepareOnlineAudio(
+      { ...source, variants: [variant] },
+      {
+        preset: 'auto',
+        connection,
+        canPlay,
+        signal,
+        appOrigin,
+      },
+    );
+    return { ...playable, budgetOverride: override };
+  },
 });
 const lifecycle = new AbortController();
 const disconnectMediaSession = connectMediaSession(
@@ -46,11 +86,17 @@ const root = createRoot(container);
 document.addEventListener(
   'visibilitychange',
   () => {
-    if (document.visibilityState === 'hidden') controller.flush();
+    if (document.visibilityState === 'hidden') {
+      controller.flush();
+      passport.flush();
+    }
   },
   { signal: lifecycle.signal },
 );
 window.addEventListener('pagehide', controller.flush, {
+  signal: lifecycle.signal,
+});
+window.addEventListener('pagehide', passport.flush, {
   signal: lifecycle.signal,
 });
 
@@ -62,7 +108,7 @@ const preferences = storage.readPreferences().catch(() => {
 void Promise.all([controller.restore(), preferences]).then(
   ([, savedPreferences]) => {
     if (lifecycle.signal.aborted) return;
-    qualityPreset = savedPreferences?.qualityPreset ?? 'auto';
+    passport.configure(savedPreferences ?? defaultPreferences);
     root.render(
       <StrictMode>
         <App
@@ -71,9 +117,7 @@ void Promise.all([controller.restore(), preferences]).then(
           store={storage}
           offline={offline}
           initialPreferences={savedPreferences ?? defaultPreferences}
-          setQualityPreset={(preset) => {
-            qualityPreset = preset;
-          }}
+          passport={passport}
         />
       </StrictMode>,
     );

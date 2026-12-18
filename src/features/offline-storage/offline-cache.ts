@@ -2,9 +2,11 @@ import {
   chooseVariant,
   isMetered,
   networkHints,
+  prepareOnlineAudio,
   validateOnlineSource,
 } from '../audio-sources/online-source';
-import type { AudioSource, Track } from '../player/model';
+import type { DataPassport } from '../data-budget/data-passport';
+import { SourceLoadError, type AudioSource, type Track } from '../player/model';
 import { downloadAudio } from './download-audio';
 import {
   defaultOfflineSettings,
@@ -40,6 +42,7 @@ export class OfflineCache {
   constructor(
     private readonly store: IndexedDbPlaybackStore,
     private readonly canPlay: (type: string) => string,
+    private readonly passport: DataPassport,
   ) {}
 
   getSnapshot = () => this.state;
@@ -100,10 +103,45 @@ export class OfflineCache {
           'No downloadable variant is supported by this browser.',
         );
       let lastProgress = -Infinity;
+      const limit = Math.min(settings.limitMiB * mebibyte, maxDownloadBytes);
+      let expectedLength: number | undefined;
+      this.passport.markNetwork();
+      // Skip the HEAD when even the largest allowed response fits. Otherwise
+      // ask before opening a media body, which the browser could read ahead.
+      if (this.passport.availableBytes() < limit) {
+        const verified = await prepareOnlineAudio(
+          { ...source, variants: [variant] },
+          {
+            preset: 'saver',
+            connection: undefined,
+            canPlay: this.canPlay,
+            signal: operation.signal,
+            appOrigin: window.location.origin,
+          },
+        );
+        expectedLength = verified.byteLength;
+        if (expectedLength === undefined)
+          throw new Error(
+            'This host does not report a size that Data Passport can review before downloading.',
+          );
+        if (expectedLength > limit)
+          throw new Error(
+            'This file exceeds the offline cache or per-file limit.',
+          );
+        await this.passport.reviewDownload(
+          track.title,
+          expectedLength,
+          operation.signal,
+        );
+      }
+      this.passport.reserveDownload(expectedLength ?? limit);
       const audio = await downloadAudio(variant, {
         signal: operation.signal,
-        limit: Math.min(settings.limitMiB * mebibyte, maxDownloadBytes),
+        limit,
+        ...(expectedLength === undefined ? {} : { expectedLength }),
+        onBytes: this.passport.recordMeasured,
         progress: (received, total) => {
+          if (!received) this.passport.reserveDownload(total);
           const now = performance.now();
           if (received === total || now - lastProgress >= 100) {
             lastProgress = now;
@@ -123,7 +161,9 @@ export class OfflineCache {
         const message =
           error instanceof Error && error.name === 'QuotaExceededError'
             ? 'Device storage is full. Remove an offline download and try again.'
-            : error instanceof DOMException || error instanceof TypeError
+            : error instanceof DOMException ||
+                error instanceof TypeError ||
+                error instanceof SourceLoadError
               ? 'The download could not finish. Check your connection or available storage and try again.'
               : error instanceof Error
                 ? error.message
@@ -131,6 +171,8 @@ export class OfflineCache {
         this.update({ notice: message, error: true });
       }
     } finally {
+      this.passport.reserveDownload(0);
+      this.passport.flush();
       await this.refresh();
       this.active = undefined;
       this.update({ transfer: null });

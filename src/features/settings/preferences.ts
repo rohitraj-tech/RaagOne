@@ -11,6 +11,8 @@ export interface Preferences {
   playlists: Playlist[];
   budgetMb: number;
   qualityPreset?: QualityPreset;
+  listeningMinutes?: number;
+  allowQualityAdjustment?: boolean;
 }
 
 export const defaultPreferences: Preferences = {

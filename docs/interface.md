@@ -2,7 +2,7 @@
 
 The midnight navy and teal interface has a responsive navigation rail, dashboard and a persistent playback bar. Home, Search, Music library, Playlists, Favorites, Now Playing, Queue and Settings share the existing audio controller.
 
-Favorites, playlist membership and the user’s budget are stored in IndexedDB. Playing a playlist or favorites scopes the active order while preserving the full library. A track chosen outside that order returns playback to the library order. The data panel shows zero network audio transfer for local playback. Budget enforcement for remote audio belongs to the remote source phase. Offline readiness counts saved library copies by their IndexedDB keys. Temporary imports are excluded from that count.
+Favorites, playlist membership and the user’s budget are stored in IndexedDB. Playing a playlist or favorites scopes the active order while preserving the full library. A track chosen outside that order returns playback to the library order. Data Passport separates estimated streaming usage from measured download payload. Offline readiness counts saved library copies by their IndexedDB keys. Temporary imports are excluded from that count. [Data Passport](data-passport.md)
 
 The UI uses system fonts, inline interface icons and one locally hosted WebP for the Home and Now Playing artwork. The rest of the app subscribes to targeted playback values so that position updates stay in the player. The service worker includes the artwork in the production precache. The production build emits about 79 kB of gzip-compressed entry JavaScript and 4.5 kB of gzip-compressed CSS.
 

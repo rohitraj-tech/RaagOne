@@ -19,6 +19,11 @@ interface ControllerOptions {
   random?: () => number;
   now?: () => number;
   bufferTimeoutMs?: number;
+  onListening?(
+    seconds: number,
+    bitrateKbps?: number,
+    budgetOverride?: boolean,
+  ): boolean;
 }
 
 export class AudioController {
@@ -34,6 +39,7 @@ export class AudioController {
   private wantsPlayback = false;
   private pendingPlay = false;
   private pendingSeek: number | null = null;
+  private lastListeningPosition: number | null = null;
   private lastSave = 0;
   private disposed = false;
 
@@ -529,6 +535,7 @@ export class AudioController {
 
   private cancelPlay(): void {
     this.clearMediaDeadline();
+    this.lastListeningPosition = null;
     this.playVersion += 1;
     this.wantsPlayback = false;
     this.pendingPlay = false;
@@ -638,6 +645,10 @@ export class AudioController {
           : 'buffering';
       if (phase === 'playing') this.clearMediaDeadline();
       else this.startMediaDeadline();
+      if (phase !== 'playing' || this.state.phase !== 'playing') {
+        this.lastListeningPosition =
+          phase === 'playing' ? this.audio.currentTime : null;
+      }
       const { currentId, recentIds = [] } = this.state;
       if (phase === 'playing' && currentId && recentIds[0] !== currentId) {
         this.update({
@@ -669,7 +680,7 @@ export class AudioController {
     }
   };
 
-  private onTimeline = (): void => {
+  private onTimeline = (event?: Event): void => {
     if (
       !this.matchesSource() ||
       this.audio.readyState < HAVE_METADATA ||
@@ -678,6 +689,30 @@ export class AudioController {
       return;
     if (this.pendingSeek !== null && this.seekTo(this.pendingSeek))
       this.pendingSeek = null;
+
+    if (
+      event?.type === 'timeupdate' &&
+      !this.audio.seeking &&
+      !this.audio.paused &&
+      this.state.phase === 'playing'
+    ) {
+      const position = this.audio.currentTime;
+      const previous = this.lastListeningPosition;
+      this.lastListeningPosition = position;
+      if (
+        previous !== null &&
+        position > previous &&
+        this.options.onListening?.(
+          position - previous,
+          this.source?.bitrateKbps,
+          this.source?.budgetOverride,
+        ) === false
+      ) {
+        this.pause();
+        this.update({ issue: 'data-budget' });
+        return;
+      }
+    }
 
     this.update({
       duration: Number.isFinite(this.audio.duration)
@@ -758,6 +793,7 @@ export class AudioController {
         nearest = candidate;
     }
     if (nearest === undefined) return false;
+    this.lastListeningPosition = null;
     this.audio.currentTime = nearest;
     return true;
   }

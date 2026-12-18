@@ -167,6 +167,9 @@ test('supports keyboard navigation and fits narrow and wide screens', async ({
   page,
 }) => {
   await page.goto('./');
+  await expect(
+    page.getByRole('link', { name: 'Skip to content' }),
+  ).toBeAttached();
   await page.keyboard.press('Tab');
   await expect(
     page.getByRole('link', { name: 'Skip to content' }),

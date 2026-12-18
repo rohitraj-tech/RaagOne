@@ -1,4 +1,5 @@
 import {
+  audioContentLength,
   matchingAudioResponse,
   type AudioVariant,
 } from '../audio-sources/online-source';
@@ -9,11 +10,15 @@ export async function downloadAudio(
     limit,
     signal,
     progress,
+    expectedLength,
+    onBytes,
     request = fetch,
   }: {
     limit: number;
     signal: AbortSignal;
     progress: (received: number, total: number) => void;
+    expectedLength?: number;
+    onBytes?: (bytes: number) => void;
     request?: typeof fetch;
   },
 ): Promise<Blob> {
@@ -45,10 +50,13 @@ export async function downloadAudio(
     ) {
       throw new Error('The host did not provide a complete audio response.');
     }
-    const length = response.headers.get('content-length') ?? '';
-    const total = /^[1-9]\d*$/.test(length) ? Number(length) : NaN;
-    if (!Number.isSafeInteger(total))
+    const total = audioContentLength(response.headers);
+    if (total === null)
       throw new Error('The host must provide the complete audio file size.');
+    if (expectedLength !== undefined && total !== expectedLength)
+      throw new Error(
+        'The audio size changed after Data Passport checked it. Try again.',
+      );
     if (total > limit)
       throw new Error('This file exceeds the offline cache or per-file limit.');
 
@@ -64,6 +72,7 @@ export async function downloadAudio(
         if (done) break;
         renewDeadline();
         received += value.byteLength;
+        onBytes?.(value.byteLength);
         if (received > total)
           throw new Error('The download exceeded the announced file size.');
         // Retain only bounded file bytes and never publish a Blob before EOF.

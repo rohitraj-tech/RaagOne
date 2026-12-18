@@ -22,6 +22,7 @@ export type PlaybackIssue =
   | 'network'
   | 'unsupported'
   | 'autoplay'
+  | 'data-budget'
   | 'unavailable';
 
 export interface PlaybackSession {
@@ -49,6 +50,8 @@ export interface PlaybackState extends PlaybackSession {
 export interface AudioSource {
   url: string;
   bitrateKbps?: number;
+  budgetOverride?: boolean;
+  byteLength?: number;
   release(): void;
 }
 

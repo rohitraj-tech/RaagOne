@@ -1,59 +1,94 @@
 import { useState } from 'react';
 import { Icon } from '../../shared/components/Icon';
 import { presets, type QualityPreset } from '../audio-sources/online-source';
+import type { PassportSettings } from '../data-budget/budget';
 
 export function SettingsView({
   budgetMb,
+  listeningMinutes,
+  allowQualityAdjustment,
   save,
   qualityPreset,
   saveQuality,
-}: {
-  budgetMb: number;
-  save: (budget: number) => Promise<boolean>;
-  qualityPreset: QualityPreset;
+}: PassportSettings & {
+  save: (
+    settings: Pick<
+      PassportSettings,
+      'budgetMb' | 'listeningMinutes' | 'allowQualityAdjustment'
+    >,
+  ) => Promise<boolean>;
   saveQuality: (preset: QualityPreset) => Promise<boolean>;
 }) {
-  const [draft, setDraft] = useState(String(budgetMb));
   const [saved, setSaved] = useState(false);
-
   return (
     <section className="content-panel stack">
       <div className="utility-heading">
         <span className="utility-icon">
           <Icon name="pulse" />
         </span>
-        <h2>Listening data budget</h2>
+        <h2>Data Passport settings</h2>
       </div>
       <p>
-        Your budget is stored on this device. Local audio uses no network data.
-        Your browser does not report exact transfer totals for online playback.
+        Plan a listening session using an estimated data budget. Local and saved
+        audio use no network data.
       </p>
       <form
-        className="inline-form"
+        className="online-form stack"
+        onChange={() => setSaved(false)}
         onSubmit={(event) => {
           event.preventDefault();
-          const value = Number(draft);
-          if (Number.isInteger(value) && value >= 1 && value <= 100000) {
-            void save(value).then(setSaved);
-          }
+          const data = new FormData(event.currentTarget);
+          const budget = Number(data.get('budget'));
+          const minutes = Number(data.get('minutes'));
+          if (
+            !Number.isInteger(budget) ||
+            budget < 0 ||
+            budget > 100000 ||
+            !Number.isInteger(minutes) ||
+            minutes < 1 ||
+            minutes > 1440
+          )
+            return;
+          void save({
+            budgetMb: budget,
+            listeningMinutes: minutes,
+            allowQualityAdjustment: data.has('adjust'),
+          }).then(setSaved);
         }}
       >
         <label>
           Budget (MB)
           <input
+            name="budget"
+            required
+            type="number"
+            min={0}
+            max={100000}
+            step={1}
+            defaultValue={budgetMb}
+          />
+        </label>
+        <label>
+          Desired listening duration (minutes)
+          <input
+            name="minutes"
             required
             type="number"
             min={1}
-            max={100000}
+            max={1440}
             step={1}
-            value={draft}
-            onChange={(event) => {
-              setDraft(event.currentTarget.value);
-              setSaved(false);
-            }}
+            defaultValue={listeningMinutes}
           />
         </label>
-        <button type="submit" className="accent-button">
+        <label className="online-consent">
+          <input
+            name="adjust"
+            type="checkbox"
+            defaultChecked={allowQualityAdjustment}
+          />
+          Allow Data Passport to lower the bitrate
+        </label>
+        <button type="submit" className="accent-button justify-self-start">
           Save budget
         </button>
       </form>
@@ -74,7 +109,8 @@ export function SettingsView({
         </select>
       </label>
       <p>
-        Quality is chosen before online playback using the available variants.
+        Quality is chosen before online playback. Data Passport estimates usage,
+        and your carrier may report a different total.
       </p>
     </section>
   );

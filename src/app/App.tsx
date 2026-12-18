@@ -7,8 +7,12 @@ import {
 } from 'react';
 import type { LocalAudioLibrary } from '../features/audio-sources/local-audio';
 import { OnlineSourceForm } from '../features/audio-sources/OnlineSourceForm';
-import type { QualityPreset } from '../features/audio-sources/online-source';
-import { DataUsagePanel } from '../features/data-budget/DataUsagePanel';
+import {
+  BudgetWarning,
+  DataUsagePanel,
+} from '../features/data-budget/DataUsagePanel';
+import type { DataPassport } from '../features/data-budget/data-passport';
+import { defaultMinutes } from '../features/data-budget/budget';
 import { EmptyTracks, TrackList } from '../features/library/TrackList';
 import { OfflinePanel } from '../features/offline-storage/OfflinePanel';
 import type { OfflineCache } from '../features/offline-storage/offline-cache';
@@ -58,14 +62,14 @@ export function App({
   store,
   offline,
   initialPreferences,
-  setQualityPreset,
+  passport,
 }: {
   controller: AudioController;
   library: LocalAudioLibrary;
   store: IndexedDbPlaybackStore;
   offline: OfflineCache;
   initialPreferences: Preferences;
-  setQualityPreset: (preset: QualityPreset) => void;
+  passport: DataPassport;
 }) {
   const page = useSyncExternalStore(subscribeToPage, readPage);
   const tracks = useSyncExternalStore(
@@ -112,7 +116,7 @@ export function App({
     setPreferences(latestPreferences.current);
     try {
       committedPreferences.current = await store.updatePreferences(change);
-      setQualityPreset(committedPreferences.current.qualityPreset ?? 'auto');
+      passport.configure(committedPreferences.current);
       if (preferenceEdit.current === edit) {
         latestPreferences.current = committedPreferences.current;
         setPreferences(committedPreferences.current);
@@ -201,8 +205,9 @@ export function App({
   const storagePanels = (
     <aside className="utility-column" aria-label="Listening information">
       <DataUsagePanel
-        budgetMb={preferences.budgetMb}
-        hasOnlineSources={tracks.some((track) => Boolean(track.online))}
+        passport={passport}
+        offline={offline}
+        controller={controller}
       />
       <OfflinePanel cache={offline} tracks={tracks} />
     </aside>
@@ -281,6 +286,12 @@ export function App({
             busy={downloading || importing}
           />
           <DownloadStatus cache={offline} />
+          <BudgetWarning
+            passport={passport}
+            cancel={(kind) =>
+              kind === 'stream' ? controller.pause() : offline.cancel()
+            }
+          />
           {importNotice && (
             <p role="status" className="notice">
               {importNotice}
@@ -409,7 +420,11 @@ export function App({
             />
           )}
           {page.id === 'queue' && (
-            <QueueView controller={controller} {...listProps} />
+            <QueueView
+              controller={controller}
+              offline={offline}
+              {...listProps}
+            />
           )}
           {page.id === 'now-playing' && <NowPlaying controller={controller} />}
           {page.id === 'settings' && (
@@ -417,6 +432,12 @@ export function App({
               <div className="stack">
                 <SettingsView
                   budgetMb={preferences.budgetMb}
+                  listeningMinutes={
+                    preferences.listeningMinutes ?? defaultMinutes
+                  }
+                  allowQualityAdjustment={
+                    preferences.allowQualityAdjustment ?? false
+                  }
                   qualityPreset={preferences.qualityPreset ?? 'auto'}
                   saveQuality={(qualityPreset) =>
                     savePreferences((previous) => ({
@@ -424,8 +445,11 @@ export function App({
                       qualityPreset,
                     }))
                   }
-                  save={(budgetMb) =>
-                    savePreferences((previous) => ({ ...previous, budgetMb }))
+                  save={(settings) =>
+                    savePreferences((previous) => ({
+                      ...previous,
+                      ...settings,
+                    }))
                   }
                 />
                 <OfflineSettingsPanel cache={offline} />
@@ -513,8 +537,9 @@ function RecentlyPlayed({ controller, tracks, ...props }: LibraryTrackProps) {
 
 function QueueView({
   controller,
+  offline,
   ...props
-}: TrackActions & { controller: AudioController }) {
+}: TrackActions & { controller: AudioController; offline: OfflineCache }) {
   const order = useSyncExternalStore(
     controller.subscribe,
     () => controller.getSnapshot().order,
@@ -530,9 +555,23 @@ function QueueView({
     const track = tracks.get(id);
     return track ? [track] : [];
   });
+  const saved = useSyncExternalStore(
+    offline.subscribe,
+    () => offline.getSnapshot().savedIds,
+  );
+  const offlineOrder = order.filter((id) => saved.has(id));
   return (
     <section className="content-panel stack">
       <h2>Playback queue</h2>
+      {offlineOrder.length > 0 && offlineOrder.length < order.length && (
+        <button
+          type="button"
+          className="secondary-button justify-self-start"
+          onClick={() => controller.playCollection(offlineOrder)}
+        >
+          Play offline-ready tracks
+        </button>
+      )}
       {orderedTracks.length ? (
         <TrackList
           tracks={orderedTracks}

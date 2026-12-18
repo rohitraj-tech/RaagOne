@@ -71,7 +71,10 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function setup(saved?: PlaybackSession) {
+function setup(
+  saved?: PlaybackSession,
+  onListening?: ConstructorParameters<typeof AudioController>[1]['onListening'],
+) {
   const media = new Media();
   let now = 1;
   const source = (id: string) => ({ url: `blob:${id}`, release: vi.fn() });
@@ -89,6 +92,7 @@ function setup(saved?: PlaybackSession) {
     resolveSource,
     random: () => 0,
     now: () => now,
+    ...(onListening && { onListening }),
   });
   const state = controller.getSnapshot;
 
@@ -115,6 +119,44 @@ function setup(saved?: PlaybackSession) {
 }
 
 describe('audio controller state machine', () => {
+  it('counts online listening without counting a seek and pauses near the estimated limit', async () => {
+    const report = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
+    const { controller, media, resolveSource, state } = setup(
+      undefined,
+      report,
+    );
+    resolveSource.mockResolvedValueOnce({
+      url: 'https://audio.example/tone.wav',
+      bitrateKbps: 64,
+      release() {},
+    });
+    controller.enqueue([
+      {
+        id: 'tone',
+        title: 'Tone',
+        online: { authorization: 'user-confirmed', variants: [] },
+      },
+    ]);
+    controller.play();
+    await settle();
+    media.ready();
+    media.currentTime = 1;
+    media.emit('timeupdate');
+    controller.seek(30);
+    media.emit('timeupdate');
+    media.currentTime = 31;
+    media.emit('timeupdate');
+    expect(report.mock.calls).toEqual([
+      [1, 64, undefined],
+      [1, 64, undefined],
+    ]);
+    expect(state()).toMatchObject({
+      phase: 'paused',
+      issue: 'data-budget',
+      position: 31,
+    });
+  });
+
   it('never preloads remote audio and bounds a stalled media startup to one reload', async () => {
     vi.useFakeTimers();
     const { controller, media, resolveSource, state } = setup();

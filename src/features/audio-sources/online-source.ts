@@ -204,9 +204,11 @@ export async function prepareOnlineAudio(
         (/;\s*codecs\s*=/i.test(actual) && !options.canPlay(actual))
       )
         throw new SourceLoadError('unsupported');
+      const byteLength = audioContentLength(response.headers);
       return {
         url: variant.url,
         bitrateKbps: variant.bitrateKbps,
+        ...(byteLength === null ? {} : { byteLength }),
         release() {},
       };
     }
@@ -218,4 +220,10 @@ export async function prepareOnlineAudio(
       );
   }
   throw new SourceLoadError('network');
+}
+
+export function audioContentLength(headers: Headers): number | null {
+  const value = headers.get('content-length') ?? '';
+  const bytes = /^[1-9]\d*$/.test(value) ? Number(value) : NaN;
+  return Number.isSafeInteger(bytes) ? bytes : null;
 }

@@ -1,0 +1,74 @@
+import type {
+  AudioVariant,
+  QualityPreset,
+} from '../audio-sources/online-source';
+
+export const bytesPerMb = 1_000_000;
+export const defaultMinutes = 30;
+
+export interface PassportSettings {
+  budgetMb: number;
+  listeningMinutes: number;
+  qualityPreset: QualityPreset;
+  allowQualityAdjustment: boolean;
+}
+
+export interface Ledger {
+  estimatedBytes: number;
+  measuredBytes: number;
+  listenedSeconds: number;
+  networkUnknown: boolean;
+}
+
+export const emptyLedger: Ledger = {
+  estimatedBytes: 0,
+  measuredBytes: 0,
+  listenedSeconds: 0,
+  networkUnknown: false,
+};
+
+export function estimateBytes(bitrateKbps: number, seconds: number): number {
+  return Math.max(0, bitrateKbps) * 125 * Math.max(0, seconds);
+}
+
+export function remainingBudget(
+  settings: PassportSettings,
+  ledger: Ledger,
+): number {
+  return (
+    settings.budgetMb * bytesPerMb -
+    ledger.estimatedBytes -
+    ledger.measuredBytes
+  );
+}
+
+export function remainingGoal(
+  settings: PassportSettings,
+  ledger: Ledger,
+): number {
+  return Math.max(0, settings.listeningMinutes * 60 - ledger.listenedSeconds);
+}
+
+export function planningSeconds(
+  settings: PassportSettings,
+  ledger: Ledger,
+): number {
+  // After reaching the listening goal, assess the next minute of online playback.
+  return remainingGoal(settings, ledger) || 60;
+}
+
+export function affordableVariants(
+  variants: readonly AudioVariant[],
+  bytes: number,
+  seconds: number,
+): AudioVariant[] {
+  return variants
+    .filter(({ bitrateKbps }) => estimateBytes(bitrateKbps, seconds) <= bytes)
+    .sort((a, b) => b.bitrateKbps - a.bitrateKbps);
+}
+
+export function listeningSeconds(bytes: number, bitrateKbps: number): number {
+  return bitrateKbps > 0
+    ? Math.max(0, bytes) / estimateBytes(bitrateKbps, 1)
+    : 0;
+}

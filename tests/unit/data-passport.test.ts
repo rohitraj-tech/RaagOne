@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest';
+import type { AudioVariant } from '../../src/features/audio-sources/online-source';
+import {
+  affordableVariants,
+  emptyLedger,
+  estimateBytes,
+  listeningSeconds,
+  planningSeconds,
+  remainingBudget,
+  remainingGoal,
+} from '../../src/features/data-budget/budget';
+import { DataPassport } from '../../src/features/data-budget/data-passport';
+
+const low: AudioVariant = {
+  url: 'https://audio.example/low.wav',
+  type: 'audio/wav',
+  bitrateKbps: 64,
+};
+const high: AudioVariant = {
+  url: 'https://audio.example/high.wav',
+  type: 'audio/wav',
+  bitrateKbps: 256,
+};
+const settings = {
+  budgetMb: 1,
+  listeningMinutes: 1,
+  qualityPreset: 'high' as const,
+  allowQualityAdjustment: false,
+};
+const preferences = { ...settings, favorites: [], playlists: [] };
+const signal = () => new AbortController().signal;
+const makePassport = (options = {}) =>
+  new DataPassport({ ...preferences, ...options }, () => 'probably');
+
+describe('Data Passport estimates', () => {
+  it('calculates decimal MB, remaining budget, affordable variants and equivalent minutes', () => {
+    expect(estimateBytes(64, 3600)).toBe(28_800_000);
+    expect(estimateBytes(256, 60)).toBe(1_920_000);
+    expect(listeningSeconds(480_000, 64)).toBe(60);
+    expect(
+      remainingBudget(settings, {
+        ...emptyLedger,
+        estimatedBytes: 240_000,
+        measuredBytes: 40_000,
+      }),
+    ).toBe(720_000);
+    expect(affordableVariants([low, high], 720_000, 60)).toEqual([low]);
+    expect(affordableVariants([low], 0, 60)).toEqual([]);
+  });
+
+  it('uses offline listening time toward the goal without charging audio bytes', () => {
+    const passport = makePassport();
+    expect(passport.recordListening(20)).toBe(true);
+    passport.recordListening(10, 64);
+    passport.recordMeasured(100_000);
+    passport.markNetwork();
+    passport.flush();
+    const { ledger } = passport.getSnapshot();
+    expect(ledger).toMatchObject({
+      listenedSeconds: 30,
+      measuredBytes: 100_000,
+      estimatedBytes: 80_000,
+      networkUnknown: true,
+    });
+    expect(remainingGoal(settings, ledger)).toBe(30);
+    expect(planningSeconds(settings, { ...ledger, listenedSeconds: 61 })).toBe(
+      60,
+    );
+  });
+
+  it('keeps download reservations separate from measured bytes', () => {
+    const passport = makePassport();
+    passport.reserveDownload(800_000);
+    expect(passport.availableBytes()).toBe(200_000);
+    passport.recordMeasured(200_000);
+    passport.flush();
+    expect(passport.getSnapshot().ledger.measuredBytes).toBe(200_000);
+    expect(passport.getSnapshot().reservedBytes).toBe(600_000);
+    expect(passport.availableBytes()).toBe(200_000);
+    passport.reserveDownload(0);
+    expect(passport.availableBytes()).toBe(800_000);
+  });
+});
+
+describe('Data Passport playback decisions', () => {
+  it('asks before using an unaffordable preferred variant and accepts an affordable manual choice', async () => {
+    const passport = makePassport();
+    const play = passport.chooseStream('Example', high, [low, high], signal());
+    expect(passport.getSnapshot().warning).toMatchObject({
+      kind: 'stream',
+      title: 'Example',
+      lower: [low],
+    });
+    passport.respond(low);
+    await expect(play).resolves.toEqual({ variant: low, override: false });
+    expect(passport.getSnapshot().warning).toBeNull();
+  });
+
+  it('auto-adjusts only with permission and preserves an affordable preference', async () => {
+    const passport = makePassport({ allowQualityAdjustment: true });
+    await expect(
+      passport.chooseStream('Example', high, [low, high], signal()),
+    ).resolves.toEqual({ variant: low, override: false });
+    await expect(
+      passport.chooseStream('Example', low, [low, high], signal()),
+    ).resolves.toEqual({ variant: low, override: false });
+    expect(passport.getSnapshot().warning).toBeNull();
+  });
+
+  it('warns at zero budget and limits an override to the current attempt', async () => {
+    const passport = makePassport({
+      budgetMb: 0,
+      allowQualityAdjustment: true,
+    });
+    expect(passport.recordListening(25)).toBe(true);
+    const first = passport.chooseStream('Example', low, [low], signal());
+    expect(passport.getSnapshot().warning).toMatchObject({
+      kind: 'stream',
+      lower: [],
+    });
+    passport.respond('override');
+    await expect(first).resolves.toEqual({ variant: low, override: true });
+    const operation = new AbortController();
+    const next = passport.chooseStream('Next', low, [low], operation.signal);
+    expect(passport.getSnapshot().warning).toMatchObject({ title: 'Next' });
+    operation.abort();
+    await expect(next).rejects.toMatchObject({ name: 'AbortError' });
+    expect(passport.getSnapshot().warning).toBeNull();
+  });
+
+  it('signals an estimated budget pause before the next second of online playback', () => {
+    const passport = makePassport();
+    passport.recordMeasured(990_000);
+    expect(passport.recordListening(0.5, 64)).toBe(false);
+    expect(passport.recordListening(0.1, 64, true)).toBe(true);
+    expect(passport.recordListening(1)).toBe(true);
+  });
+
+  it('asks before a known download that exceeds the remaining budget', async () => {
+    const passport = makePassport();
+    passport.recordMeasured(900_000);
+    const download = passport.reviewDownload('Example', 200_000, signal());
+    expect(passport.getSnapshot().warning).toEqual({
+      kind: 'download',
+      title: 'Example',
+      bytes: 200_000,
+    });
+    passport.respond('override');
+    await expect(download).resolves.toBeUndefined();
+  });
+});
