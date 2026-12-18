@@ -187,7 +187,7 @@ test('offline audio cache hit rate across restarts', async ({ page }, info) => {
 test('continuous local playback with track changes and navigation', async ({
   page,
 }, info) => {
-  const seconds = Number(process.env.PULSELITE_SOAK_SECONDS ?? 600);
+  const seconds = Number(process.env.RAAGONE_SOAK_SECONDS ?? 600);
   if (!Number.isInteger(seconds) || seconds < 60 || seconds > 7200)
     throw new Error('Use 60–7200 seconds.');
   test.setTimeout((seconds + 120) * 1000);

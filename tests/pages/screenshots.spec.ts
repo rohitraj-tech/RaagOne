@@ -1,10 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { wav, withTags } from '../e2e/audio-fixture';
 
-if (
-  process.env.PULSELITE_SCREENSHOTS === '1' &&
-  !process.env.PULSELITE_LIVE_URL
-) {
+if (process.env.RAAGONE_SCREENSHOTS === '1' && !process.env.RAAGONE_LIVE_URL) {
   test('capture README from a fresh demo library', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1040 });
     await page.goto('./');

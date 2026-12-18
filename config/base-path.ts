@@ -24,9 +24,7 @@ export function resolveBasePath(
   const path = configuredPath?.trim() || defaultPath;
 
   if (!/^\/(?:[\w-][\w.-]*\/)*$/.test(path)) {
-    throw new Error(
-      'PULSELITE_BASE_PATH must be / or a path such as /RaagOne/.',
-    );
+    throw new Error('RAAGONE_BASE_PATH must be / or a path such as /RaagOne/.');
   }
 
   return path;

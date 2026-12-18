@@ -1,6 +1,6 @@
 # GitHub Pages release and rollback
 
-PulseLite is a noncommercial static demo. The initial candidate is `v0.1.0-rc.1`. A local annotated tag identifies a candidate. Publishing the branch and tag, deploying Pages and announcing a GitHub Release are separate decisions. Obtain explicit approval before pushing and again before deploying.
+RaagOne is a noncommercial static demo. The current candidate is `v0.1.0-rc.2`. A local annotated tag identifies a candidate. Publishing the branch and tag, deploying Pages and announcing a GitHub Release are separate decisions. Obtain explicit approval before pushing and again before deploying.
 
 ## Repository setup
 
@@ -22,21 +22,21 @@ npm run test:pages
 gitleaks dir --redact=100 dist
 ```
 
-The default production base is `/RaagOne/` locally and for this example. An owner repository called `example.github.io` uses `/`. Clear any local `PULSELITE_BASE_PATH` override before reproducing CI. The application uses hash routes. The manifest ID, scope, start URL and worker registration must all match the same base. Custom domains require separate review of the live URL guard.
+The default production base is `/RaagOne/` locally and for this example. An owner repository called `example.github.io` uses `/`. Clear any local `RAAGONE_BASE_PATH` override before reproducing CI. The application uses hash routes. The manifest ID, scope, start URL and worker registration must all match the same base. Custom domains require separate review of the live URL guard.
 
 Only `dist/` can be packaged. The release guard checks tracked private-file patterns, package and tag versions, manifest scope, production CSP and an exact static file allowlist. It rejects links and unexpected files. When new assets or split chunks are intended, review the allowlist, Pages test and worker integrity coverage together. The test build `dist-e2e/` permits a loopback audio fixture and must never be published.
 
-To refresh the README images, build locally, set `PULSELITE_SCREENSHOTS=1` and run `npm run test:pages -- screenshots.spec.ts`. Unset it afterwards. Inspect the two PNGs before staging them. The generator uses a fresh browser context with synthetic tones and fictional names.
+To refresh the README images, build locally, set `RAAGONE_SCREENSHOTS=1` and run `npm run test:pages -- screenshots.spec.ts`. Unset it afterwards. Inspect the two PNGs before staging them. The generator uses a fresh browser context with synthetic tones and fictional names.
 
 ## Approval and deployment
 
-1. Check the reviewed commit, changelog, security reports and local test outcomes. Confirm a clean tree with `git status --short`. For a new version, create an annotated tag only after verification. Inspect the tag using `git show --no-patch v0.1.0-rc.1` for this candidate.
+1. Check the reviewed commit, changelog, security reports and local test outcomes. Confirm a clean tree with `git status --short`. For a new version, create an annotated tag only after verification. Inspect the tag using `git show --no-patch v0.1.0-rc.2` for this candidate.
 2. **Push approval** must identify the destination, branch, tag and commit. Check the remote first. Publish only the approved refs, without force or a blanket push of other tags. A main or tag push runs verification only.
 3. Confirm successful checks and the exact remote tag target. Record the current live tag, commit, site URL and rollback candidate. For a first publication there may be no known-good version.
 4. **Deployment approval** must identify the reviewed tag and Pages URL. Only then dispatch the CI workflow at that tag. The workflow must already exist on the default branch. Run the following command from a checkout linked to the approved repository.
 
 ```sh
-gh workflow run ci.yml --ref v0.1.0-rc.1 -f confirm_tag=v0.1.0-rc.1
+gh workflow run ci.yml --ref v0.1.0-rc.2 -f confirm_tag=v0.1.0-rc.2
 ```
 
 5. The manual run repeats checks, uploads the verified directory as a one-day Pages artifact and waits for configured environment protections. Only the deployment job has Pages write and OIDC permissions. It runs the pinned deploy action without checking out or executing repository code.

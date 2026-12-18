@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_tag:
-        description: 'Deploy the selected tag to Pages. Enter the exact approved tag, e.g. v0.1.0-rc.1'
+        description: 'Deploy the selected tag to Pages. Enter the exact approved tag, e.g. v0.1.0-rc.2'
         type: string
         required: true
 
@@ -105,8 +105,8 @@ jobs:
       - run: npx --no-install playwright install --with-deps chromium
       - name: Verify the deployed URL once against the artifact hashes
         env:
-          PULSELITE_ASSET_HASHES: ${{ needs.verify.outputs.hashes }}
-          PULSELITE_LIVE_URL: ${{ needs.deploy.outputs.url }}
+          RAAGONE_ASSET_HASHES: ${{ needs.verify.outputs.hashes }}
+          RAAGONE_LIVE_URL: ${{ needs.deploy.outputs.url }}
         run: |
-          test -n "$PULSELITE_LIVE_URL"
+          test -n "$RAAGONE_LIVE_URL"
           npm run test:pages

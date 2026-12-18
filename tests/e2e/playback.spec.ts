@@ -1,3 +1,4 @@
+import { legacyDatabaseName } from '../../src/shared/legacy-identifiers';
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { withTags } from './audio-fixture';
@@ -95,7 +96,7 @@ test('keeps audio playing through navigation and restores a local queue and posi
       page.evaluate(
         () =>
           new Promise<number>((resolve, reject) => {
-            const request = indexedDB.open('pulselite-playback');
+            const request = indexedDB.open('raagone-playback');
             request.onerror = () => reject(request.error);
             request.onsuccess = () => {
               const database = request.result;
@@ -169,7 +170,7 @@ test('supports keyboard navigation and fits narrow and wide screens', async ({
 
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 840 });
-    await page.getByRole('link', { name: 'PulseLite home' }).click();
+    await page.getByRole('link', { name: 'RaagOne home' }).click();
     await expect(
       page.getByRole('heading', { name: 'Your music. Your space.' }),
     ).toBeVisible();
@@ -236,7 +237,7 @@ test('searches local tracks, saves favorites and budget, and plays a persisted p
       page.evaluate(
         () =>
           new Promise<number>((resolve, reject) => {
-            const request = indexedDB.open('pulselite-playback');
+            const request = indexedDB.open('raagone-playback');
             request.onerror = () => reject(request.error);
             request.onsuccess = () => {
               const database = request.result;
@@ -407,9 +408,9 @@ test('migrates a version one library in place and handles a later missing file',
   await page.goto('./seed');
   const wav = tone('Legacy.wav', 550).buffer.toString('base64');
   await page.evaluate(
-    (base64) =>
+    ({ base64, databaseName }) =>
       new Promise<void>((resolve, reject) => {
-        const open = indexedDB.open('pulselite-playback', 1);
+        const open = indexedDB.open(databaseName, 1);
         open.onupgradeneeded = () => {
           const files = open.result.createObjectStore('files');
           const session = open.result.createObjectStore('session');
@@ -443,7 +444,7 @@ test('migrates a version one library in place and handles a later missing file',
           resolve();
         };
       }),
-    wav,
+    { base64: wav, databaseName: legacyDatabaseName },
   );
   await page.goto('./');
   const player = page.getByRole('region', { name: 'Playback controls' });
@@ -468,9 +469,9 @@ test('migrates a version one library in place and handles a later missing file',
     page.getByRole('button', { name: 'Add music', exact: true }),
   ).toBeEnabled();
   await page.evaluate(
-    () =>
+    (databaseName) =>
       new Promise<void>((resolve, reject) => {
-        const open = indexedDB.open('pulselite-playback');
+        const open = indexedDB.open(databaseName);
         open.onsuccess = () => {
           const db = open.result;
           if (db.version !== 3) {
@@ -491,6 +492,7 @@ test('migrates a version one library in place and handles a later missing file',
         };
         open.onerror = () => reject(open.error);
       }),
+    legacyDatabaseName,
   );
   await page.reload();
   await expect(player.getByRole('status')).toContainText('Audio file missing');

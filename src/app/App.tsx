@@ -105,8 +105,7 @@ export function App({
   }, [page]);
 
   useEffect(() => {
-    document.title =
-      page.id === 'home' ? 'PulseLite' : `${page.title} · PulseLite`;
+    document.title = page.id === 'home' ? 'RaagOne' : `${page.title} · RaagOne`;
   }, [page]);
 
   useEffect(() => {
@@ -233,11 +232,11 @@ export function App({
         Skip to content
       </a>
       <aside className="sidebar">
-        <a href="#home" className="brand" aria-label="PulseLite home">
+        <a href="#home" className="brand" aria-label="RaagOne home">
           <span>
             <Icon name="pulse" size={23} />
           </span>
-          PulseLite
+          RaagOne
         </a>
         <nav className="app-nav" aria-label="Application">
           {pages.map((item) => (
@@ -260,7 +259,7 @@ export function App({
           <h1>
             {page.id === 'home' ? (
               <>
-                <span className="sr-only">PulseLite</span>
+                <span className="sr-only">RaagOne</span>
                 <span aria-hidden="true">Home</span>
               </>
             ) : (
@@ -479,7 +478,7 @@ export function App({
                   <h2>Privacy on this device</h2>
                   <p>
                     Anyone using this browser profile can open your library.
-                    Reset removes PulseLite’s stored audio, playlists, history,
+                    Reset removes RaagOne’s stored audio, playlists, history,
                     data usage and settings. Original files, exported JSON and
                     the installed app stay on your device.
                   </p>

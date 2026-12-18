@@ -124,7 +124,7 @@ test('plays local and saved playlist items at zero budget, then asks before stre
         page.evaluate(
           () =>
             JSON.parse(
-              sessionStorage.getItem('pulselite-data-passport-v1') ?? '{}',
+              sessionStorage.getItem('raagone-data-passport-v1') ?? '{}',
             ).estimatedBytes ?? 0,
         ),
       )

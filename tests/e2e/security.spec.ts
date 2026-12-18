@@ -19,7 +19,7 @@ test('keeps imported playlist text inert under the production script policy', as
     mimeType: 'application/json',
     buffer: Buffer.from(
       JSON.stringify({
-        format: 'pulselite-playlist',
+        format: 'raagone-playlist',
         version: 1,
         name,
         tracks: [],
@@ -56,10 +56,7 @@ test('reset needs confirmation, retires other tabs and preserves unrelated stora
     .click();
   const reset = page.getByRole('button', { name: 'Reset local data' });
   await page.evaluate(() => {
-    sessionStorage.setItem(
-      'pulselite-data-passport-v1',
-      '{"measuredBytes":42}',
-    );
+    sessionStorage.setItem('raagone-data-passport-v1', '{"measuredBytes":42}');
     sessionStorage.setItem('unrelated', 'keep');
   });
   page.once('dialog', (dialog) => dialog.dismiss());
@@ -75,7 +72,7 @@ test('reset needs confirmation, retires other tabs and preserves unrelated stora
   expect(
     await page.evaluate(async () => {
       const counts = await new Promise<number[]>((resolve, reject) => {
-        const open = indexedDB.open('pulselite-playback');
+        const open = indexedDB.open('raagone-playback');
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
           const db = open.result;
@@ -90,7 +87,7 @@ test('reset needs confirmation, retires other tabs and preserves unrelated stora
       });
       return [
         counts,
-        sessionStorage.getItem('pulselite-data-passport-v1'),
+        sessionStorage.getItem('raagone-data-passport-v1'),
         sessionStorage.getItem('unrelated'),
       ];
     }),
@@ -129,9 +126,7 @@ test('rejects a mismatched worker update and retains the last known offline shel
     expect(result).toBe('redundant');
     await context.setOffline(true);
     await page.reload();
-    await expect(
-      page.getByRole('heading', { name: 'PulseLite' }),
-    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'RaagOne' })).toBeVisible();
     await expect(page.locator('meta[name="fixture-build"]')).toHaveCount(0);
   } finally {
     await fixture.close();

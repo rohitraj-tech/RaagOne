@@ -1,6 +1,6 @@
-# PulseLite Engineering Instructions
+# RaagOne Engineering Instructions
 
-PulseLite is an original, open-source, low-data music player. Apply these rules as a Principal Software Engineer, Software Architect, and Security Engineer.
+RaagOne is an original, open-source, low-data music player. Apply these rules as a Principal Software Engineer, Software Architect, and Security Engineer.
 
 ## Architecture and code quality
 

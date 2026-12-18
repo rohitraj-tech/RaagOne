@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { legacyPlaylistFormat } from '../../src/shared/legacy-identifiers';
 import { readAudioMetadata } from '../../src/features/audio-sources/audio-metadata';
 import { fingerprint } from '../../src/features/audio-sources/fingerprint';
 import { searchTracks } from '../../src/features/library/search-tracks';
@@ -97,6 +98,15 @@ describe('playlist metadata transfer', () => {
     });
   });
 
+  it('imports legacy exports but writes the RaagOne format', () => {
+    const legacy = JSON.parse(exported);
+    expect(legacy.format).toBe('raagone-playlist');
+    legacy.format = legacyPlaylistFormat;
+    expect(importPlaylist(JSON.stringify(legacy), tracks)).toEqual(
+      importPlaylist(exported, tracks),
+    );
+  });
+
   it('skips ambiguous tags and never substitutes a different known fingerprint', () => {
     const alternatives = [
       { ...tracks[1]!, id: 'alt-ocean' },
@@ -117,8 +127,8 @@ describe('playlist metadata transfer', () => {
   it.each([
     '{broken',
     '[]',
-    '{"format":"pulselite-playlist","version":12,"name":"Mix","tracks":[]}',
-    '{"format":"pulselite-playlist","version":1,"name":"Mix","tracks":[{"title":"ok"},{"title":null}]}',
+    '{"format":"raagone-playlist","version":12,"name":"Mix","tracks":[]}',
+    '{"format":"raagone-playlist","version":1,"name":"Mix","tracks":[{"title":"ok"},{"title":null}]}',
   ])('rejects invalid data in its entirety', (payload) => {
     expect(() => importPlaylist(payload, tracks)).toThrow();
   });

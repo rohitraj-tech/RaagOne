@@ -1,4 +1,4 @@
-PulseLite third-party notices
+RaagOne third-party notices
 
 The following notices cover third-party software used in the web build.
 See package-lock.json for exact dependency versions and the installed

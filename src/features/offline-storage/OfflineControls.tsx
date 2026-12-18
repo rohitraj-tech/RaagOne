@@ -155,7 +155,7 @@ export function OfflineSettingsPanel({ cache }: { cache: OfflineCache }) {
         </div>
       </form>
       <p>
-        PulseLite removes the least recently used downloads when it needs space.
+        RaagOne removes the least recently used downloads when it needs space.
         Each download is limited to 32 MiB.
       </p>
     </section>

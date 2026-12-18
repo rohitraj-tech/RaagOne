@@ -6,7 +6,7 @@ import {
   type AudioVariant,
 } from '../../src/features/audio-sources/online-source';
 
-const appOrigin = 'https://pulselite.example';
+const appOrigin = 'https://raagone.example';
 const variants: AudioVariant[] = [
   {
     bitrateKbps: 48,

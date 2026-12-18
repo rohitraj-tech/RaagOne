@@ -1,4 +1,4 @@
-# PulseLite threat model and hardening review
+# RaagOne threat model and hardening review
 
 ## Scope and trust boundaries
 

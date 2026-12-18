@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import pkg from '../../package.json' with { type: 'json' };
 
 const routes = {
-  home: 'PulseLite',
+  home: 'RaagOne',
   search: 'Search',
   library: 'Music library',
   playlists: 'Playlists',
@@ -18,8 +18,8 @@ const sha256 = (data: Buffer) =>
   createHash('sha256').update(data).digest('hex');
 
 function expectedFiles(): Record<string, string> {
-  if (process.env.PULSELITE_LIVE_URL)
-    return JSON.parse(process.env.PULSELITE_ASSET_HASHES!);
+  if (process.env.RAAGONE_LIVE_URL)
+    return JSON.parse(process.env.RAAGONE_ASSET_HASHES!);
   const files = readdirSync('dist', {
     recursive: true,
     withFileTypes: true,
@@ -52,6 +52,8 @@ test('release assets, all routes and offline reload under the Pages scope', asyn
     if (name === 'manifest.webmanifest') {
       const manifest = await response.json();
       expect(manifest).toMatchObject({
+        name: 'RaagOne',
+        short_name: 'RaagOne',
         id: base.pathname,
         scope: base.pathname,
         start_url: base.pathname,
@@ -94,6 +96,9 @@ test('release assets, all routes and offline reload under the Pages scope', asyn
       page.getByRole('heading', { level: 1, name: title, exact: true }),
     ).toBeVisible();
     await expect(page).toHaveURL(base.href + '#' + id);
+    await expect(page).toHaveTitle(
+      id === 'home' ? 'RaagOne' : title + ' · RaagOne',
+    );
   }
   await expect
     .poll(

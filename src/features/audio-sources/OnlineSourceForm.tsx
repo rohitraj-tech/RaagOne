@@ -96,9 +96,9 @@ export function OnlineSourceForm({
       >
         <p>
           Use direct audio-only links provided by a host that permits
-          cross-origin playback. PulseLite requests the selected variant when
-          you press Play. Use public links without secrets, including in the
-          path. The audio host can see your IP address.
+          cross-origin playback. RaagOne requests the selected variant when you
+          press Play. Use public links without secrets, including in the path.
+          The audio host can see your IP address.
         </p>
         <label>
           Online audio title

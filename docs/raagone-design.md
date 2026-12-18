@@ -1,10 +1,10 @@
-# PulseLite product and architecture design
+# RaagOne product and architecture design
 
 Status: proposed design for review. Performance numbers and phase gates are targets, not measured results. Each implementation phase requires separate approval.
 
 ## Product and MVP
 
-PulseLite is an original, privacy-focused music player for people who want responsive playback with limited connectivity and a configurable data budget. It is a responsive, installable web app built with React, strict TypeScript and Vite. GitHub hosts source and automation, and GitHub Pages serves the static application. The MVP has no application backend or user accounts.
+RaagOne is an original, privacy-focused music player for people who want responsive playback with limited connectivity and a configurable data budget. It is a responsive, installable web app built with React, strict TypeScript and Vite. GitHub hosts source and automation, and GitHub Pages serves the static application. The MVP has no application backend or user accounts.
 
 Core journeys:
 

@@ -153,7 +153,7 @@ test('handles an empty queue and a missing local file, then stops when no offlin
     await page.evaluate(
       (fileTitle) =>
         new Promise<void>((resolve, reject) => {
-          const request = indexedDB.open('pulselite-playback');
+          const request = indexedDB.open('raagone-playback');
           request.onerror = () => reject(request.error);
           request.onsuccess = () => {
             const db = request.result;

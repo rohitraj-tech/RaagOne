@@ -96,7 +96,7 @@ export function PwaControls({
     >
       {showSettings && (
         <>
-          <h2>Install PulseLite</h2>
+          <h2>Install RaagOne</h2>
           {!install && (
             <p>
               Use your browser’s Install or Add to Home Screen option when
@@ -116,7 +116,7 @@ export function PwaControls({
               .catch(() => setInstall(undefined));
           }}
         >
-          Install PulseLite
+          Install RaagOne
         </button>
       )}
       {showSettings && registration && !waiting && (

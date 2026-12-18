@@ -127,8 +127,7 @@ declare global {
 
 test('measures controlled delivery', async ({ browser }, testInfo) => {
   test.skip(
-    !process.env.PULSELITE_DELIVERY_BENCH ||
-      testInfo.project.name !== 'desktop',
+    !process.env.RAAGONE_DELIVERY_BENCH || testInfo.project.name !== 'desktop',
     'Run the opt-in delivery benchmark with one desktop worker.',
   );
   test.setTimeout(360_000);

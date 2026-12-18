@@ -9,13 +9,13 @@ import { resolveBasePath, resolvePagesPath } from './config/base-path';
 import { version } from './package.json';
 
 export default defineConfig(({ command, mode, isPreview }) => {
-  const env = loadEnv(mode, process.cwd(), 'PULSELITE_');
+  const env = loadEnv(mode, process.cwd(), 'RAAGONE_');
   const base =
     command === 'build' || isPreview
-      ? resolvePagesPath(env.PULSELITE_BASE_PATH, process.env.GITHUB_REPOSITORY)
-      : resolveBasePath(env.PULSELITE_BASE_PATH, undefined);
+      ? resolvePagesPath(env.RAAGONE_BASE_PATH, process.env.GITHUB_REPOSITORY)
+      : resolveBasePath(env.RAAGONE_BASE_PATH, undefined);
   // Only Playwright's local audio fixture needs cross-port HTTP in a build.
-  const testing = process.env.PULSELITE_E2E === '1';
+  const testing = process.env.RAAGONE_E2E === '1';
   const outDir = testing ? 'dist-e2e' : 'dist';
   const mediaHosts = testing ? 'https: http://127.0.0.1:*' : 'https:';
   const policy = [
@@ -35,7 +35,7 @@ export default defineConfig(({ command, mode, isPreview }) => {
     build: { outDir },
     plugins: [
       {
-        name: 'pulselite-production-csp',
+        name: 'raagone-production-csp',
         apply: 'build',
         async generateBundle() {
           for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.txt']) {
@@ -67,8 +67,8 @@ export default defineConfig(({ command, mode, isPreview }) => {
         scope: base,
         manifest: {
           id: base,
-          name: 'PulseLite',
-          short_name: 'PulseLite',
+          name: 'RaagOne',
+          short_name: 'RaagOne',
           description: 'Play local and authorized audio online or offline.',
           start_url: base,
           scope: base,

@@ -1,4 +1,4 @@
-# PulseLite interface
+# RaagOne interface
 
 The midnight navy and teal interface has a responsive navigation rail, dashboard and a persistent playback bar. Home, Search, Music library, Playlists, Favorites, Now Playing, Queue and Settings share the existing audio controller.
 

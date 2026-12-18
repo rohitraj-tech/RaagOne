@@ -19,14 +19,14 @@ const tracked = execFileSync('git', ['ls-files', '-z'], {
   encoding: 'utf8',
 }).split('\0');
 const privateFiles =
-  /(^|\/)(?:private\/|playwright\/\.auth\/|\.env(?:\.|$)|pulselite-playlist.*\.json$)|\.(?:pulselite\.json|mp[234]|m4[ab]|wav|wave|flac|ogg|oga|opus|aac|web[am]|aiff?|p12|pfx|pem|key|sqlite\d*)$/i;
+  /(^|\/)(?:private\/|playwright\/\.auth\/|\.env(?:\.|$)|(?:raagone|pulselite)-playlist.*\.json$)|\.(?:(?:raagone|pulselite)\.json|mp[234]|m4[ab]|wav|wave|flac|ogg|oga|opus|aac|web[am]|aiff?|p12|pfx|pem|key|sqlite\d*)$/i;
 assert(
   !tracked.some((path) => path !== '.env.example' && privateFiles.test(path)),
   'Review tracked private files, credentials or media before publishing.',
 );
 
 const base = resolvePagesPath(
-  loadEnv('production', '.', 'PULSELITE_').PULSELITE_BASE_PATH,
+  loadEnv('production', '.', 'RAAGONE_').RAAGONE_BASE_PATH,
   env.GITHUB_REPOSITORY,
 );
 const manifest = json('dist/manifest.webmanifest');

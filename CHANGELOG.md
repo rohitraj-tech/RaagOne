@@ -6,6 +6,12 @@ Release tags use `vMAJOR.MINOR.PATCH`. Candidates add `-rc.N`. Versions follow [
 
 No changes recorded.
 
+## 0.1.0-rc.2 — 2026-12-18
+
+- Renamed the application, package, configuration, documentation and screenshots to RaagOne.
+- Kept existing browser libraries in place, restored earlier session budgets and retained compatibility with earlier playlist exports.
+- Updated release verification for the renamed candidate. The earlier candidate tag remains unchanged.
+
 ## 0.1.0-rc.1 — 2026-12-18
 
 First release candidate for the noncommercial Pages demo. Publication requires approval.

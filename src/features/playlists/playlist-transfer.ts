@@ -1,8 +1,9 @@
 import { cleanText } from '../audio-sources/audio-metadata';
+import { legacyPlaylistFormat } from '../../shared/legacy-identifiers';
 import type { Track } from '../player/model';
 import type { Playlist } from '../settings/preferences';
 
-const format = 'pulselite-playlist';
+const format = 'raagone-playlist';
 export const maxPlaylistBytes = 1024 * 1024;
 const maxTracks = 1000;
 
@@ -70,7 +71,7 @@ export function importPlaylist(
     throw new Error('Playlist file is too large.');
   const data = asRecord(JSON.parse(json) as unknown);
   if (
-    data.format !== format ||
+    (data.format !== format && data.format !== legacyPlaylistFormat) ||
     data.version !== 1 ||
     !Array.isArray(data.tracks) ||
     data.tracks.length > maxTracks

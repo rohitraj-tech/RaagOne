@@ -35,7 +35,7 @@ export async function seedCatalog(page: Page, count: number) {
     async ({ count, tone }) => {
       const bytes = Uint8Array.from(atob(tone), (char) => char.charCodeAt(0));
       await new Promise<void>((resolve, reject) => {
-        const request = indexedDB.open('pulselite-playback');
+        const request = indexedDB.open('raagone-playback');
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {
           const db = request.result;

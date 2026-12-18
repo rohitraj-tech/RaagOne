@@ -13,6 +13,7 @@ import {
   type PassportSettings,
 } from './budget';
 import type { Preferences } from '../settings/preferences';
+import { legacyPassportKey } from '../../shared/legacy-identifiers';
 
 type Warning =
   | {
@@ -24,7 +25,7 @@ type Warning =
     }
   | { kind: 'download'; title: string; bytes: number };
 type Decision = AudioVariant | 'override';
-const sessionKey = 'pulselite-data-passport-v1';
+const sessionKey = 'raagone-data-passport-v1';
 
 function settingsFrom(
   preferences: Pick<
@@ -43,7 +44,9 @@ function settingsFrom(
 function restore(storage?: Storage): Ledger {
   try {
     const value = JSON.parse(
-      storage?.getItem(sessionKey) ?? 'null',
+      storage?.getItem(sessionKey) ??
+        storage?.getItem(legacyPassportKey) ??
+        'null',
     ) as Partial<Ledger> | null;
     const safe = (number: number | undefined) =>
       typeof number === 'number' && Number.isFinite(number) && number >= 0
@@ -96,6 +99,7 @@ export class DataPassport {
     const storage = this.storage;
     this.storage = undefined;
     storage?.removeItem(sessionKey);
+    storage?.removeItem(legacyPassportKey);
   }
 
   subscribe = (listener: () => void) => {
@@ -151,6 +155,7 @@ export class DataPassport {
     this.lastPublished = Date.now();
     try {
       this.storage?.setItem(sessionKey, JSON.stringify(this.ledger));
+      this.storage?.removeItem(legacyPassportKey);
     } catch {
       /* The current tab still has its in-memory ledger. */
     }

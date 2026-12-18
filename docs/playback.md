@@ -1,6 +1,6 @@
 # Core playback engine
 
-PulseLite creates one HTMLAudioElement at app startup. AudioController owns the element, source, queue and playback state. The local files and queue pages use hash navigation, so changing pages swaps React views while the controller and player controls keep running. The controller also lives outside React Strict Mode and its remount cycle.
+RaagOne creates one HTMLAudioElement at app startup. AudioController owns the element, source, queue and playback state. The local files and queue pages use hash navigation, so changing pages swaps React views while the controller and player controls keep running. The controller also lives outside React Strict Mode and its remount cycle.
 
 ## Audio lifecycle
 

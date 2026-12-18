@@ -1,4 +1,5 @@
 import type { PlaybackSession, PlaybackStorage, Track } from '../player/model';
+import { legacyDatabaseName } from '../../shared/legacy-identifiers';
 import { defaultPreferences, type Preferences } from '../settings/preferences';
 import {
   authorizedCopy,
@@ -27,7 +28,7 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
 
   constructor(
     private readonly factory: IDBFactory,
-    private readonly name = 'pulselite-playback',
+    private name = 'raagone-playback',
     private readonly onExternalReset?: () => void,
   ) {}
 
@@ -436,84 +437,112 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
   private open(): Promise<IDBDatabase> {
     if (this.closedForReset)
       return Promise.reject(new Error('Storage reset in progress.'));
-    this.database ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const request = this.factory.open(this.name, schemaVersion);
-      let blocked = false;
-      request.onupgradeneeded = ({ oldVersion }) => {
-        if (oldVersion === 0) {
-          request.result.createObjectStore('files');
-          request.result.createObjectStore('session');
-        }
-        request.result.createObjectStore(downloadsStore, {
-          keyPath: 'trackId',
-        });
-        if (oldVersion > 1) return;
-        const catalog = request.result.createObjectStore(catalogStore, {
-          keyPath: 'id',
-        });
-        catalog.createIndex('fingerprint', 'fingerprint', { unique: true });
+    this.database ??= this.resolveDatabaseName()
+      .then(
+        () =>
+          new Promise<IDBDatabase>((resolve, reject) => {
+            if (this.closedForReset) {
+              reject(new Error('Storage reset in progress.'));
+              return;
+            }
+            const request = this.factory.open(this.name, schemaVersion);
+            let blocked = false;
+            request.onupgradeneeded = ({ oldVersion }) => {
+              if (oldVersion === 0) {
+                request.result.createObjectStore('files');
+                request.result.createObjectStore('session');
+              }
+              request.result.createObjectStore(downloadsStore, {
+                keyPath: 'trackId',
+              });
+              if (oldVersion > 1) return;
+              const catalog = request.result.createObjectStore(catalogStore, {
+                keyPath: 'id',
+              });
+              catalog.createIndex('fingerprint', 'fingerprint', {
+                unique: true,
+              });
 
-        if (oldVersion === 1) {
-          const upgrade = request.transaction;
-          if (!upgrade)
-            throw new Error('Missing database upgrade transaction.');
-          const files = upgrade.objectStore('files');
-          const checkpoint = upgrade
-            .objectStore('session')
-            .get('current') as IDBRequest<PlaybackSession | undefined>;
-          checkpoint.onsuccess = () => {
-            const tracks = checkpoint.result?.queue ?? [];
-            const migrateTrack = (index: number) => {
-              const track = tracks[index];
-              if (!track) return;
-              // Only inspect Blob size in the upgrade. Hashing is deferred until
-              // reimport so the transaction never waits on a file read or digest.
-              const file = files.get(track.id);
-              file.onsuccess = () => {
-                const blob: unknown = file.result;
-                catalog.put({
-                  ...track,
-                  fileName: track.title,
-                  addedAt: index,
-                  ...(blob instanceof Blob ? { byteLength: blob.size } : {}),
-                });
-                migrateTrack(index + 1);
-              };
+              if (oldVersion === 1) {
+                const upgrade = request.transaction;
+                if (!upgrade)
+                  throw new Error('Missing database upgrade transaction.');
+                const files = upgrade.objectStore('files');
+                const checkpoint = upgrade
+                  .objectStore('session')
+                  .get('current') as IDBRequest<PlaybackSession | undefined>;
+                checkpoint.onsuccess = () => {
+                  const tracks = checkpoint.result?.queue ?? [];
+                  const migrateTrack = (index: number) => {
+                    const track = tracks[index];
+                    if (!track) return;
+                    // Only inspect Blob size in the upgrade. Hashing is deferred until
+                    // reimport so the transaction never waits on a file read or digest.
+                    const file = files.get(track.id);
+                    file.onsuccess = () => {
+                      const blob: unknown = file.result;
+                      catalog.put({
+                        ...track,
+                        fileName: track.title,
+                        addedAt: index,
+                        ...(blob instanceof Blob
+                          ? { byteLength: blob.size }
+                          : {}),
+                      });
+                      migrateTrack(index + 1);
+                    };
+                  };
+                  migrateTrack(0);
+                };
+              }
             };
-            migrateTrack(0);
-          };
-        }
-      };
-      request.onerror = () => reject(request.error);
-      request.onblocked = () => {
-        blocked = true;
-        reject(new Error('Playback storage is blocked by another tab.'));
-      };
-      request.onsuccess = () => {
-        const database = request.result;
-        if (blocked) {
-          database.close();
-          return;
-        }
-        database.onclose = () => {
-          database.close();
-          this.database = undefined;
-        };
-        database.onversionchange = (event) => {
-          database.close();
-          this.database = undefined;
-          if (event.newVersion === null) {
-            this.closedForReset = true;
-            this.onExternalReset?.();
-          }
-        };
-        resolve(database);
-      };
-    }).catch((error: unknown) => {
-      this.database = undefined;
-      throw error;
-    });
+            request.onerror = () => reject(request.error);
+            request.onblocked = () => {
+              blocked = true;
+              reject(new Error('Playback storage is blocked by another tab.'));
+            };
+            request.onsuccess = () => {
+              const database = request.result;
+              if (blocked) {
+                database.close();
+                return;
+              }
+              database.onclose = () => {
+                database.close();
+                this.database = undefined;
+              };
+              database.onversionchange = (event) => {
+                database.close();
+                this.database = undefined;
+                if (event.newVersion === null) {
+                  this.closedForReset = true;
+                  this.onExternalReset?.();
+                }
+              };
+              resolve(database);
+            };
+          }),
+      )
+      .catch((error: unknown) => {
+        this.database = undefined;
+        throw error;
+      });
     return this.database;
+  }
+
+  private async resolveDatabaseName(): Promise<void> {
+    if (this.name !== 'raagone-playback') return;
+    // Reuse existing storage in place. Copying audio into a renamed database
+    // doubles disk usage and can fail under quota pressure. Custom test stores
+    // stay isolated. Older browsers without enumeration use the legacy name.
+    if (
+      !this.factory.databases ||
+      (await this.factory.databases()).some(
+        ({ name }) => name === legacyDatabaseName,
+      )
+    ) {
+      this.name = legacyDatabaseName;
+    }
   }
 
   private request<T>(

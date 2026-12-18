@@ -18,10 +18,10 @@ import { defaultPreferences } from './features/settings/preferences';
 import './styles.css';
 
 const container = document.getElementById('root');
-if (!container) throw new Error('PulseLite could not find its app root.');
+if (!container) throw new Error('RaagOne could not find its app root.');
 
 const storage = new IndexedDbPlaybackStore(window.indexedDB, undefined, () => {
-  stopForReset('PulseLite data is being reset in another tab. Close this tab.');
+  stopForReset('RaagOne data is being reset in another tab. Close this tab.');
 });
 const library = new LocalAudioLibrary(storage);
 const audio = new Audio();
@@ -109,23 +109,23 @@ function stopForReset(message: string) {
 async function resetLocalData() {
   if (
     !window.confirm(
-      'Permanently delete PulseLite library copies, downloads, playlists, listening history and settings from this browser? This stops playback in open PulseLite tabs.',
+      'Permanently delete RaagOne library copies, downloads, playlists, listening history and settings from this browser? This stops playback in open RaagOne tabs.',
     )
   )
     return;
   try {
-    stopForReset('Resetting PulseLite data…');
+    stopForReset('Resetting RaagOne data…');
     await storage.deleteLocalData(() => {
       root.render(
-        <p role="status">Close other PulseLite tabs to finish the reset.</p>,
+        <p role="status">Close other RaagOne tabs to finish the reset.</p>,
       );
     });
     window.location.reload();
   } catch {
     root.render(
       <p role="alert">
-        Reset could not finish. Close PulseLite tabs and clear this site’s data
-        in browser settings. That may also affect other apps on this origin.
+        Reset could not finish. Close RaagOne tabs and clear this site’s data in
+        browser settings. That may also affect other apps on this origin.
       </p>,
     );
   }

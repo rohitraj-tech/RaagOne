@@ -9,26 +9,24 @@ describe('Pages base path', () => {
   });
   it.each([
     [undefined, undefined, '/'],
-    [undefined, 'user/PulseLite', '/PulseLite/'],
+    [undefined, 'user/RaagOne', '/RaagOne/'],
     [undefined, 'user/user.github.io', '/'],
     [undefined, 'User/user.github.io', '/'],
     [undefined, 'user/music.github.io', '/music.github.io/'],
     [undefined, 'user/RaagOne', '/RaagOne/'],
-    ['/', 'user/PulseLite', '/'],
-    ['/music/', 'user/PulseLite', '/music/'],
+    ['/', 'user/RaagOne', '/'],
+    ['/music/', 'user/RaagOne', '/music/'],
   ])('resolves %s with repository %s to %s', (path, repository, expected) => {
     expect(resolveBasePath(path, repository)).toBe(expected);
   });
 
   it.each([
-    'PulseLite',
-    '/PulseLite',
+    'RaagOne',
+    '/RaagOne',
     '//example.com/',
     '/../',
     'https://example.com/',
   ])('rejects invalid path %s', (path) =>
-    expect(() => resolveBasePath(path, undefined)).toThrow(
-      'PULSELITE_BASE_PATH',
-    ),
+    expect(() => resolveBasePath(path, undefined)).toThrow('RAAGONE_BASE_PATH'),
   );
 });

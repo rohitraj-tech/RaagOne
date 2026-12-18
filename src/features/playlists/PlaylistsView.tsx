@@ -58,7 +58,7 @@ export function PlaylistsView({
       }
     } catch {
       setError(
-        'Could not import this file. Choose a valid PulseLite playlist JSON export.',
+        'Could not import this file. Choose a valid RaagOne playlist JSON export.',
       );
     } finally {
       setImporting(false);
@@ -75,7 +75,7 @@ export function PlaylistsView({
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'pulselite-playlist.json';
+      link.download = 'raagone-playlist.json';
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {

@@ -2,7 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 import { projectPath as basePath } from './config/base-path';
 
 const origin = 'http://127.0.0.1:4173';
-const chromiumChannel = process.env.PULSELITE_TEST_BROWSER_CHANNEL;
+const chromiumChannel = process.env.RAAGONE_TEST_BROWSER_CHANNEL;
 
 export default defineConfig({
   testDir: 'tests/e2e',
@@ -19,7 +19,7 @@ export default defineConfig({
   webServer: {
     command:
       'npm run build && npm run preview -- --host 127.0.0.1 --port 4173 --strictPort',
-    env: { PULSELITE_BASE_PATH: basePath, PULSELITE_E2E: '1' },
+    env: { RAAGONE_BASE_PATH: basePath, RAAGONE_E2E: '1' },
     url: origin + basePath,
   },
 });

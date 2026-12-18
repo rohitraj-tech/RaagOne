@@ -8,7 +8,7 @@ Data Passport estimates online audio as bitrate in kbps × seconds × 125. It su
 
 The panel shows estimated consumption, remaining listening time and affordable variants for the current or next online-only track. The forecast assumes the remaining goal will be streamed at the displayed bitrate, so it can overestimate a mixed queue when later tracks are local or saved. After the goal is reached, further online starts are assessed against the next minute. Online play uses a saved copy first when one is available. The **Play offline-ready tracks** option lets users play only the saved tracks while keeping their relative queue order.
 
-If an online variant exceeds the estimate, Data Passport checks for a lower compatible variant. It selects one automatically only with permission. Otherwise, users can choose a lower variant, explicitly override for one playback attempt, or cancel before PulseLite contacts the audio host. PulseLite pauses ordinary online playback near the estimated limit. Quality stays fixed for each playback attempt.
+If an online variant exceeds the estimate, Data Passport checks for a lower compatible variant. It selects one automatically only with permission. Otherwise, users can choose a lower variant, explicitly override for one playback attempt, or cancel before RaagOne contacts the audio host. RaagOne pauses ordinary online playback near the estimated limit. Quality stays fixed for each playback attempt.
 
 ## Measurements
 

@@ -1,8 +1,8 @@
-# PulseLite performance and reliability
+# RaagOne performance and reliability
 
 ## Method
 
-The comparison starts at `07f4b0d`. Both runs use the same opt-in Playwright harness, a built Vite preview at `127.0.0.1:4173/PulseLite/` and synthesized WAV files. The test build permits loopback audio. The release bundle is measured separately. No public Pages site, external recording or personal library is involved.
+The comparison starts at `07f4b0d`. Both runs use the same opt-in Playwright harness, a built Vite preview on loopback under the project path used before the rename and synthesized WAV files. The test build permits loopback audio. The release bundle is measured separately. No public Pages site, external recording or personal library is involved.
 
 The host runs Windows 10.0.26300 on a Ryzen 7 4800H with 7.42 GiB usable RAM, Node 24.13.1 and Chrome 159.0.8154.59. One headless worker ran the Desktop Chrome and Pixel 7 profiles sequentially. Mobile results reflect touch and viewport emulation on the same PC. They cannot establish performance on a mid-range phone.
 
@@ -10,7 +10,7 @@ An earlier delivery run stopped after a renderer crash during Windows memory pre
 
 ## Proposed release targets versus observations
 
-The [design targets](pulselite-design.md#performance-targets-and-measurement) require physical-device testing for the latency gates. Only the bundle check can be signed off independently of the reference phone.
+The [design targets](raagone-design.md#performance-targets-and-measurement) require physical-device testing for the latency gates. Only the bundle check can be signed off independently of the reference phone.
 
 | Proposed target                         | Observation                                                                   | Assessment                      |
 | --------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------- |
@@ -20,7 +20,7 @@ The [design targets](pulselite-design.md#performance-targets-and-measurement) re
 | Queue move p95 < 100 ms at 1,000 tracks | 27.8 ms on mobile profile                                                     | Within target in emulation      |
 | Zero automatic audio requests           | Zero requests on registering and restoring the test online source before Play | Observed for the tested fixture |
 
-The release build for `/PulseLite/` contained one JS entry (314,833 bytes raw), CSS (16,925 bytes) and HTML (1,017 bytes). Their separately gzipped sizes total 102,479 bytes. The home artwork adds a 67,158-byte WebP. This artifact calculation excludes service worker installation, icons, manifest, headers and audio. Actual wire compression depends on hosting.
+The release build measured before the rename contained one JS entry (314,833 bytes raw), CSS (16,925 bytes) and HTML (1,017 bytes). Their separately gzipped sizes total 102,479 bytes. The home artwork adds a 67,158-byte WebP. This artifact calculation excludes service worker installation, icons, manifest, headers and audio. Actual wire compression depends on hosting.
 
 The baseline JS entry measured 96,787 gzip bytes. The additional 308 bytes leave substantial budget headroom. Route splitting would introduce extra requests and the offline worker would still precache those chunks. No new lazy-loading layer or search cache was justified by the measurements. The existing audio cache retains its configured size limit and eviction policy.
 
@@ -109,16 +109,16 @@ The functional Chrome suite passed 52 cases on its first run. Two new pagination
 Run in a clean local checkout with Node 24, locked dependencies and the selected browser installed. Use a single worker and avoid running unrelated workloads during measurement. The timing tests are separate from routine correctness checks.
 
 ```powershell
-$env:PULSELITE_TEST_BROWSER_CHANNEL = 'chrome'
-$env:PULSELITE_BASE_PATH = '/PulseLite/'
+$env:RAAGONE_TEST_BROWSER_CHANNEL = 'chrome'
+$env:RAAGONE_BASE_PATH = '/RaagOne/'
 npm run build
 node tests/performance/bundle.mjs
 npm run test:perf -- --grep-invert continuous
-$env:PULSELITE_DELIVERY_BENCH = '1'
+$env:RAAGONE_DELIVERY_BENCH = '1'
 npm run test:e2e -- --project=desktop --workers=1 --trace=off -g "measures controlled delivery"
-Remove-Item Env:PULSELITE_DELIVERY_BENCH
+Remove-Item Env:RAAGONE_DELIVERY_BENCH
 npm run test:perf -- --project=desktop -g continuous
 npm run test:e2e -- --workers=1
 ```
 
-For comparison, use a separate checkout at the baseline revision with the same benchmark files, performance configuration, npm script and delivery instrumentation. Keep the baseline application code intact. The optional `PULSELITE_SOAK_SECONDS` setting accepts 60 to 7,200 seconds.
+For comparison, use a separate checkout at the baseline revision with the same benchmark files, performance configuration, npm script and delivery instrumentation. Keep the baseline application code intact. The optional `RAAGONE_SOAK_SECONDS` setting accepts 60 to 7,200 seconds.

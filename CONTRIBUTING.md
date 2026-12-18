@@ -1,4 +1,4 @@
-# Contributing to PulseLite
+# Contributing to RaagOne
 
 1. Follow [AGENTS.md](AGENTS.md) and the [setup instructions](README.md#local-development). Start from current main and keep each change focused.
 2. Describe the user-visible outcome, acceptance criteria and affected contracts. Discuss major architecture or storage changes first.

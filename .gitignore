@@ -13,8 +13,11 @@ test-results/
 *.pfx
 *.sqlite*
 *.log
+*.raagone.json
+# Keep older exported metadata private after the rename.
 *.pulselite.json
 pulselite-playlist*.json
+raagone-playlist*.json
 *.mp3
 *.mp2
 *.wav

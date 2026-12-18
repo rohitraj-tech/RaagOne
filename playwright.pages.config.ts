@@ -3,10 +3,10 @@ import { resolvePagesPath } from './config/base-path';
 import { loadEnv } from 'vite';
 
 const base = resolvePagesPath(
-  loadEnv('production', '.', 'PULSELITE_').PULSELITE_BASE_PATH,
+  loadEnv('production', '.', 'RAAGONE_').RAAGONE_BASE_PATH,
   process.env.GITHUB_REPOSITORY,
 );
-const live = process.env.PULSELITE_LIVE_URL;
+const live = process.env.RAAGONE_LIVE_URL;
 const origin = 'http://127.0.0.1:4175';
 const url = new URL(live || origin + base);
 if (live) {
@@ -18,7 +18,7 @@ if (live) {
     url.password ||
     url.search ||
     url.hash ||
-    !process.env.PULSELITE_ASSET_HASHES
+    !process.env.RAAGONE_ASSET_HASHES
   )
     throw new Error(
       'Expected the deployed GitHub Pages project and verified asset hashes.',
@@ -33,8 +33,8 @@ export default defineConfig({
   use: {
     baseURL: url.origin + base,
     ...devices['Desktop Chrome'],
-    ...(process.env.PULSELITE_TEST_BROWSER_CHANNEL && {
-      channel: process.env.PULSELITE_TEST_BROWSER_CHANNEL,
+    ...(process.env.RAAGONE_TEST_BROWSER_CHANNEL && {
+      channel: process.env.RAAGONE_TEST_BROWSER_CHANNEL,
     }),
   },
   ...(live
@@ -43,7 +43,7 @@ export default defineConfig({
         webServer: {
           command:
             'npm run preview -- --host 127.0.0.1 --port 4175 --strictPort',
-          env: { PULSELITE_BASE_PATH: base, PULSELITE_E2E: '0' },
+          env: { RAAGONE_BASE_PATH: base, RAAGONE_E2E: '0' },
           url: origin + base,
         },
       }),

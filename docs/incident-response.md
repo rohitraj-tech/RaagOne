@@ -1,4 +1,4 @@
-# PulseLite incident response
+# RaagOne incident response
 
 Use the [private reporting process](../SECURITY.md) for suspected disclosures, unauthorized audio transfers, malicious updates, credential leaks and dependency incidents.
 

@@ -1,8 +1,8 @@
-# PulseLite
+# RaagOne
 
-PulseLite is a low-data music player for your own files and explicitly authorized audio. This noncommercial demo runs in the browser with React, TypeScript, Vite and IndexedDB. No account or application backend is required.
+RaagOne is a low-data music player for your own files and explicitly authorized audio. This noncommercial demo runs in the browser with React, TypeScript, Vite and IndexedDB. No account or application backend is required.
 
-**Release candidate [v0.1.0-rc.1](CHANGELOG.md)** · [Deployment and rollback](docs/release.md) · [Contributing](CONTRIBUTING.md)
+**Release candidate [v0.1.0-rc.2](CHANGELOG.md)** · [Deployment and rollback](docs/release.md) · [Contributing](CONTRIBUTING.md)
 
 ![Desktop dashboard playing a synthetic track, with the library, Data Passport and offline readiness](docs/screenshots/home.png)
 
@@ -22,7 +22,7 @@ Both screenshots use synthetic audio and fictional tags. No music catalog is bun
 
 ## Security
 
-See [private vulnerability reporting and scanning](SECURITY.md), the [ASVS threat model and findings](docs/threat-model.md) and the [incident response playbook](docs/incident-response.md). Use a dedicated HTTPS origin and a personal browser profile. Reset PulseLite's local library in Settings before handing a device to another user.
+See [private vulnerability reporting and scanning](SECURITY.md), the [ASVS threat model and findings](docs/threat-model.md) and the [incident response playbook](docs/incident-response.md). Use a dedicated HTTPS origin and a personal browser profile. Reset RaagOne's local library in Settings before handing a device to another user.
 
 ## Local development
 
@@ -52,7 +52,7 @@ npm run test:e2e
 ```
 
 The history scan requires [Gitleaks](SECURITY.md) on PATH. The dependency audit requires registry access. The Pages test serves the production `dist/` locally. Functional tests build into `dist-e2e/` under `/RaagOne/` with a loopback exception for synthetic audio fixtures. Keep that test build private.
-Set `PULSELITE_TEST_BROWSER_CHANNEL=chrome` in your shell to use an installed Google Chrome instead of Playwright's bundled Chromium.
+Set `RAAGONE_TEST_BROWSER_CHANNEL=chrome` in your shell to use an installed Google Chrome instead of Playwright's bundled Chromium.
 
 ## Performance testing
 
@@ -60,14 +60,14 @@ The [performance and reliability report](docs/performance-report.md) lists measu
 
 ## GitHub Pages
 
-The target URL is `https://<owner>.github.io/RaagOne/`. Routes use fragments such as `#library` and `#travel`, so a reload requests the same static entry point. Local production builds and previews default to `/RaagOne/`. In Actions, the build derives the base path, manifest and worker scope from `GITHUB_REPOSITORY`. Leave `PULSELITE_BASE_PATH` blank to use these defaults.
+The target URL is `https://<owner>.github.io/RaagOne/`. Routes use fragments such as `#library` and `#travel`, so a reload requests the same static entry point. Local production builds and previews default to `/RaagOne/`. In Actions, the build derives the base path, manifest and worker scope from `GITHUB_REPOSITORY`. Leave `RAAGONE_BASE_PATH` blank to use these defaults.
 
 Pull requests, main pushes and version tags run CI. Publishing requires approval and a separate manual workflow run on the chosen tag. Only the verified static application in `dist/` goes to Pages. Never use the repository or Pages as an audio CDN. See [release instructions](docs/release.md) and [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits).
 
 ## License
 
-PulseLite is offered under the [MIT license](LICENSE). The hosted demo is noncommercial. The license permits commercial reuse of the code and grants no rights to users' recordings. See [third-party notices](THIRD_PARTY_NOTICES.txt).
+RaagOne is offered under the [MIT license](LICENSE). The hosted demo is noncommercial. The license permits commercial reuse of the code and grants no rights to users' recordings. See [third-party notices](THIRD_PARTY_NOTICES.txt).
 
 ## Project documentation
 
-[Foundation and module boundaries](docs/foundation.md) · [Playback engine](docs/playback.md) · [Audio delivery](docs/audio-delivery.md) · [Data Passport](docs/data-passport.md) · [Dead-Zone Handoff](docs/dead-zone-handoff.md) · [Installation and offline playback](docs/offline-pwa.md) · [Local library and playlists](docs/library.md) · [Interface and artwork](docs/interface.md) · [Product and architecture design](docs/pulselite-design.md)
+[Foundation and module boundaries](docs/foundation.md) · [Playback engine](docs/playback.md) · [Audio delivery](docs/audio-delivery.md) · [Data Passport](docs/data-passport.md) · [Dead-Zone Handoff](docs/dead-zone-handoff.md) · [Installation and offline playback](docs/offline-pwa.md) · [Local library and playlists](docs/library.md) · [Interface and artwork](docs/interface.md) · [Product and architecture design](docs/raagone-design.md)

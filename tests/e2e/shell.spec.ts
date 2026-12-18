@@ -5,7 +5,7 @@ test('loads the production shell under the Pages path and reloads offline', asyn
   context,
 }) => {
   await page.goto('./');
-  const heading = page.getByRole('heading', { name: 'PulseLite' });
+  const heading = page.getByRole('heading', { name: 'RaagOne' });
   await expect(heading).toBeVisible();
   await expect(heading).toHaveCSS('font-weight', '650');
 

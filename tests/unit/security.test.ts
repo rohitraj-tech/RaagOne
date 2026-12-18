@@ -125,13 +125,13 @@ describe('local content boundaries', () => {
     expect(JSON.parse(json)).toEqual({
       name: 'Set',
       version: 1,
-      format: 'pulselite-playlist',
+      format: 'raagone-playlist',
       tracks: [{ title: 'Tone' }],
     });
     const untrusted = JSON.stringify({
       name: 'Set',
       version: 1,
-      format: 'pulselite-playlist',
+      format: 'raagone-playlist',
       tracks: [track],
     });
     expect(importPlaylist(untrusted, [])).toEqual({

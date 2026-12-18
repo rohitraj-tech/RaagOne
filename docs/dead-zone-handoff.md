@@ -2,7 +2,7 @@
 
 Open **Travel** to set a target in minutes, review your current queue and enable Handoff. Readiness compares saved listening time from your current position with the target. It counts the remaining part of the current saved track and each subsequent saved track once. The percentage is rounded down and capped at 100%.
 
-PulseLite reads duration from PCM and float WAV headers at import where available and remembers durations reported by the player. A saved online copy without a known duration uses a size-and-bitrate estimate. Saved tracks with unknown duration are listed but contribute no minutes to the estimate. If storage cannot be inspected, readiness is shown as unknown. The planner identifies unavailable items and lets you queue saved alternatives outside the current queue.
+RaagOne reads duration from PCM and float WAV headers at import where available and remembers durations reported by the player. A saved online copy without a known duration uses a size-and-bitrate estimate. Saved tracks with unknown duration are listed but contribute no minutes to the estimate. If storage cannot be inspected, readiness is shown as unknown. The planner identifies unavailable items and lets you queue saved alternatives outside the current queue.
 
 Downloads are explicit. Online sources need separate permission for offline copies. Travel uses the same cache, progress, cancellation, metered-network settings, and Data Passport checks as the library.
 

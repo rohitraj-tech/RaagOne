@@ -10,6 +10,35 @@ import {
   remainingGoal,
 } from '../../src/features/data-budget/budget';
 import { DataPassport } from '../../src/features/data-budget/data-passport';
+import { legacyPassportKey } from '../../src/shared/legacy-identifiers';
+
+it('retains the legacy session budget and writes the new key before removing the old one', () => {
+  const values = new Map([
+    [
+      legacyPassportKey,
+      JSON.stringify({ measuredBytes: 200, estimatedBytes: 50 }),
+    ],
+  ]);
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      values.set(key, value);
+    },
+    removeItem: (key: string) => {
+      values.delete(key);
+    },
+  } as Storage;
+  const passport = new DataPassport(preferences, () => 'probably', storage);
+  expect(passport.getSnapshot().ledger.measuredBytes).toBe(200);
+  passport.recordMeasured(10);
+  passport.flush();
+  expect(
+    JSON.parse(values.get('raagone-data-passport-v1')!).measuredBytes,
+  ).toBe(210);
+  expect(values.has(legacyPassportKey)).toBe(false);
+  passport.clearSession();
+  expect(values.size).toBe(0);
+});
 
 const low: AudioVariant = {
   url: 'https://audio.example/low.wav',
