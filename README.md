@@ -32,6 +32,10 @@ npm run test:e2e
 Playwright builds into `dist-e2e/` under `/PulseLite/` with a loopback exception for synthetic audio fixtures and checks the offline shell in desktop and mobile Chromium profiles. Only `dist/` is intended for release.
 Set `PULSELITE_TEST_BROWSER_CHANNEL=chrome` in your shell to use an installed Google Chrome instead of Playwright's bundled Chromium.
 
+## Performance testing
+
+The [performance and reliability report](docs/performance-report.md) lists measured results, open risks and reproduction steps. Use `npm run test:perf -- --grep-invert continuous` for the short local benchmarks. Long playback runs are opt-in and use one browser worker.
+
 ## GitHub Pages
 
 GitHub Actions uses `GITHUB_REPOSITORY` to build a project site at `/<repository-name>/` or a user or organization site at `/`. For a custom domain or local build, set `PULSELITE_BASE_PATH` explicitly. Publish the contents of `dist/` after deployment approval. The CI workflow runs verification and has read-only repository permissions.

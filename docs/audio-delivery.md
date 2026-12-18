@@ -8,9 +8,11 @@ Choose Automatic, Data saver, Standard, or High quality in Settings. PulseLite f
 
 Adding, queuing and restoring online tracks is request-free. When a saved copy is unavailable, Data Passport checks the estimated budget before PulseLite sends a HEAD for the selected endpoint and gives its URL to the existing HTML audio element. The browser handles HTTP ranges and reports which timestamps are seekable. Other variants and remote artwork are never prefetched. [Data Passport](data-passport.md) [HTTP range requests](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Range_requests)
 
-Each HEAD attempt has a 4.5 second timeout. Connection errors and 5xx responses get one retry. Network failures or a continuous 12 second startup or buffering stall get one native media reload of the same representation. Pausing or switching cancels the pending HEAD and releases an obsolete native media request. Browser autoplay policy still applies. Use Play again if the browser blocks an automatic start.
+Each HEAD attempt has a 4.5 second timeout. Connection errors and 5xx responses get one retry. The native player allows one reload of the same representation. At the 12-second startup or buffering deadline, progress within the last second grants three extra seconds to avoid refetching overlapping bytes. This extension never repeats within a stall and is disabled on retries and during Dead-Zone Handoff. Pausing or switching cancels the pending HEAD and releases an obsolete native media request. Browser autoplay policy still applies. Use Play again if the browser blocks an automatic start.
 
-## Controlled benchmark
+## Historical delivery baseline
+
+See the [performance report](performance-report.md) for the later paired measurements and runtime trade-offs.
 
 Run with an installed test browser using `npm run test:e2e -- --project=desktop --workers=1 -g "measures controlled delivery"` and set `PULSELITE_DELIVERY_BENCH=1`. Set `PULSELITE_TEST_BROWSER_CHANNEL=chrome` to use installed Chrome. The fixture server synthesizes one 42-second tone at two WAV encoding rates, adds a fixed response delay and writes paced 2 KiB chunks. Each trial uses a fresh browser context. Connection hints are fixed inputs so selection is repeatable. The elapsed time is measured from the Play click to the browser’s first `playing` event. Transfer counts are media payload bytes written by the fixture through pause, about two seconds after first playback. They exclude headers and are not billed data. The benchmark also records subsequent `waiting` events.
 
