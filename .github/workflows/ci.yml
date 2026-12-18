@@ -4,6 +4,13 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      confirm_tag:
+        description: 'Deploy the selected tag to Pages. Enter the exact approved tag, e.g. v0.1.0-rc.1'
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -18,18 +25,22 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Scan Git history with Gitleaks
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl --fail --silent --show-error --location --proto '=https' \
-            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o gitleaks.tar.gz
-          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum --check
-          tar -xzf gitleaks.tar.gz gitleaks
-          ./gitleaks git --redact=100 --log-opts=--all "$GITHUB_WORKSPACE"
+        run: bash .github/scripts/scan.sh git --log-opts=--all .
 
   verify:
+    needs: secrets
+    outputs:
+      hashes: ${{ steps.release.outputs.hashes }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
+      - name: Require an exact release tag for a manual deployment
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CONFIRM_TAG: ${{ inputs.confirm_tag }}
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          test "$GITHUB_REF_NAME" = "$CONFIRM_TAG"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -45,4 +56,57 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx --no-install playwright install --with-deps chromium
-      - run: npm run test:e2e
+      - run: npm run test:e2e -- --workers=1
+      - id: release
+        run: npm run check:release
+      - run: npm run test:pages
+      - name: Scan only the final Pages files for secrets
+        run: bash .github/scripts/scan.sh dir dist
+      - name: Package the verified release
+        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && inputs.confirm_tag == github.ref_name
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: dist
+          retention-days: 1
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && inputs.confirm_tag == github.ref_name
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    outputs:
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  smoke:
+    needs: [verify, deploy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Verify the deployed URL once against the artifact hashes
+        env:
+          PULSELITE_ASSET_HASHES: ${{ needs.verify.outputs.hashes }}
+          PULSELITE_LIVE_URL: ${{ needs.deploy.outputs.url }}
+        run: |
+          test -n "$PULSELITE_LIVE_URL"
+          npm run test:pages
