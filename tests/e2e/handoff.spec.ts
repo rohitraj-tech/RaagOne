@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { audioFixture, wav } from './audio-fixture';
+import { audioFixture, useUnmeteredConnection, wav } from './audio-fixture';
 
 const player = (page: Page) =>
   page.getByRole('region', { name: 'Playback controls' });
@@ -58,12 +58,7 @@ test('defers interrupted and unavailable streams, keeps a saved copy playing, an
     bytesPerSecond: 2 * 1024 * 1024,
   });
   try {
-    await page.addInitScript(() =>
-      Object.defineProperty(navigator, 'connection', {
-        configurable: true,
-        value: { type: 'wifi', effectiveType: '4g' },
-      }),
-    );
+    await useUnmeteredConnection(page);
     await page.goto('./#library');
     await addOnline(page, stream.origin, 'Interrupted stream', false, 'high');
     await addOnline(page, stream.origin, 'Later stream', false, 'high');

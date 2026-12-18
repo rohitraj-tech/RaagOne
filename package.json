@@ -1,6 +1,7 @@
 {
   "name": "pulselite",
-  "version": "0.1.0",
+  "version": "0.1.0-rc.1",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,6 +10,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "check:release": "node config/check-release.mjs",
+    "test:pages": "playwright test --config=playwright.pages.config.ts",
     "preview": "vite preview",
     "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",

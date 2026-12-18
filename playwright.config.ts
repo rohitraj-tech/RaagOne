@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
+import { projectPath as basePath } from './config/base-path';
 
-const basePath = '/PulseLite/';
 const origin = 'http://127.0.0.1:4173';
 const chromiumChannel = process.env.PULSELITE_TEST_BROWSER_CHANNEL;
 

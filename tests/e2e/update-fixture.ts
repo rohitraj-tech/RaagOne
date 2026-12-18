@@ -4,8 +4,8 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
+import { projectPath as base } from '../../config/base-path';
 
-const base = '/PulseLite/';
 const dist = resolve('dist-e2e');
 const types: Record<string, string> = {
   '.html': 'text/html',

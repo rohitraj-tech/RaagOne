@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { audioFixture, wav } from './audio-fixture';
+import { audioFixture, useUnmeteredConnection, wav } from './audio-fixture';
+
+test.beforeEach(async ({ page }) => useUnmeteredConnection(page));
 
 function nav(page: Page) {
   return page.getByRole('navigation', { name: 'Application' });

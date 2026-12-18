@@ -1,6 +1,18 @@
 import { createServer, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
+import type { Page } from '@playwright/test';
+
+// Browser network estimates can classify even a loopback fixture as metered.
+// Fix only the hint. Offline transitions still use the real browser context.
+export async function useUnmeteredConnection(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'connection', {
+      configurable: true,
+      value: { type: 'wifi', effectiveType: '4g', saveData: false },
+    });
+  });
+}
 
 // Synthesize both audio-only variants locally. They contain the same 220 Hz tone.
 export function wav(
@@ -29,6 +41,42 @@ export function wav(
     else result.writeInt16LE(Math.round(wave * 3000), 44 + sample * 2);
   }
   return result;
+}
+
+export function withTags(
+  audio: Buffer,
+  title: string,
+  artist: string,
+  album: string,
+) {
+  const fields = [
+    ['INAM', title],
+    ['IART', artist],
+    ['IPRD', album],
+  ] as const;
+  const info = fields.map(([id, value]) => {
+    const text = Buffer.from(value + '\0');
+    const chunk = Buffer.alloc(8 + text.length + (text.length % 2));
+    chunk.write(id);
+    chunk.writeUInt32LE(text.length, 4);
+    text.copy(chunk, 8);
+    return chunk;
+  });
+  const header = Buffer.from('LIST    INFO');
+  header.writeUInt32LE(
+    4 + info.reduce((size, chunk) => size + chunk.length, 0),
+    4,
+  );
+  // Both generated PCM fixtures have a 16-byte fmt chunk. Keep INFO before
+  // the sample data so long tones fit the library's bounded metadata read.
+  const buffer = Buffer.concat([
+    audio.subarray(0, 36),
+    header,
+    ...info,
+    audio.subarray(36),
+  ]);
+  buffer.writeUInt32LE(buffer.length - 8, 4);
+  return buffer;
 }
 
 export interface FixtureRequest {

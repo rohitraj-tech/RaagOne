@@ -18,7 +18,7 @@ test('loads the production shell under the Pages path and reloads offline', asyn
     new URL(manifestPath, page.url()).href,
   );
   expect(await manifest.json()).toMatchObject({
-    id: '/PulseLite/',
+    id: '/RaagOne/',
     display: 'standalone',
     icons: expect.arrayContaining([
       expect.objectContaining({
@@ -32,8 +32,8 @@ test('loads the production shell under the Pages path and reloads offline', asyn
         type: 'image/png',
       }),
     ]),
-    scope: '/PulseLite/',
-    start_url: '/PulseLite/',
+    scope: '/RaagOne/',
+    start_url: '/RaagOne/',
   });
 
   await page.evaluate(async () => {

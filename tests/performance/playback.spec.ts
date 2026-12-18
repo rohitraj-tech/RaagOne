@@ -1,5 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
-import { audioFixture, wav } from '../e2e/audio-fixture';
+import {
+  audioFixture,
+  useUnmeteredConnection,
+  wav,
+} from '../e2e/audio-fixture';
 import { heapSampler, summary } from './measure';
 
 declare global {
@@ -123,6 +127,7 @@ test('warm local starts and offline shell', async ({ page, context }, info) => {
 });
 
 test('offline audio cache hit rate across restarts', async ({ page }, info) => {
+  await useUnmeteredConnection(page);
   const server = await audioFixture({
     latencyMs: 35,
     bytesPerSecond: 320 * 1024,

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { audioFixture } from './audio-fixture';
+import { audioFixture, useUnmeteredConnection, wav } from './audio-fixture';
 import { updateFixture } from './update-fixture';
 
 function nav(page: Page) {
@@ -40,6 +40,7 @@ test('a stale tab cannot start a download after another tab revokes permission',
   page,
   context,
 }) => {
+  await useUnmeteredConnection(page);
   const fixture = await audioFixture({ latencyMs: 0, bytesPerSecond: 65536 });
   try {
     await page.goto('./#library');
@@ -71,6 +72,7 @@ test('requires offline consent and plays a completed copy after an offline reloa
   page,
   context,
 }) => {
+  await useUnmeteredConnection(page);
   const fixture = await audioFixture({
     latencyMs: 0,
     bytesPerSecond: 2 * 1024 * 1024,
@@ -124,6 +126,7 @@ test('requires offline consent and plays a completed copy after an offline reloa
 test('cancels a partial download and rejects a broken connection without publishing either copy', async ({
   page,
 }) => {
+  await useUnmeteredConnection(page);
   const slow = await audioFixture({ latencyMs: 0, bytesPerSecond: 12 * 1024 });
   const interrupted = await audioFixture({
     latencyMs: 0,
@@ -218,6 +221,7 @@ test('reports quota failure and blocks metered downloads unless enabled', async 
 test('enforces the cache limit with least-recently-used eviction and preserves imported audio', async ({
   page,
 }) => {
+  await useUnmeteredConnection(page);
   const fixture = await audioFixture({
     durationSeconds: 70,
     latencyMs: 0,
@@ -233,11 +237,10 @@ test('enforces the cache limit with least-recently-used eviction and preserves i
       page.getByText('Offline storage settings saved.'),
     ).toBeVisible();
     await nav(page).getByRole('link', { name: 'Music library' }).click();
-    const response = await page.request.get(fixture.origin + '/economy.wav');
     await page.getByLabel('Add audio files').setInputFiles({
       name: 'My local tone.wav',
       mimeType: 'audio/wav',
-      buffer: await response.body(),
+      buffer: wav(8000, 8, 70),
     });
     await expect(
       page.getByRole('button', { name: 'My local tone.wav', exact: true }),
@@ -275,6 +278,7 @@ test('applies an actual service worker update without losing a playlist or downl
   context,
 }) => {
   test.setTimeout(60_000);
+  await useUnmeteredConnection(page);
   const web = await updateFixture();
   const fixture = await audioFixture({
     latencyMs: 0,

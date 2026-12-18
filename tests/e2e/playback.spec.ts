@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { withTags } from './audio-fixture';
 
 // Generate a new, quiet sine-wave fixture in memory. No external recording is used.
 function tone(name: string, frequency: number) {
@@ -31,26 +32,7 @@ function tone(name: string, frequency: number) {
 
 function taggedTone() {
   const audio = tone('Tagged.wav', 510);
-  const fields = [
-    ['INAM', 'Night Shore'],
-    ['IART', 'Nóva'],
-    ['IPRD', 'Afterglow'],
-  ];
-  const info = fields.map(([id = '', value = '']) => {
-    const text = Buffer.from(value + '\0');
-    const chunk = Buffer.alloc(8 + text.length + (text.length % 2));
-    chunk.write(id);
-    chunk.writeUInt32LE(text.length, 4);
-    text.copy(chunk, 8);
-    return chunk;
-  });
-  const header = Buffer.from('LIST    INFO');
-  header.writeUInt32LE(
-    4 + info.reduce((size, chunk) => size + chunk.length, 0),
-    4,
-  );
-  const buffer = Buffer.concat([audio.buffer, header, ...info]);
-  buffer.writeUInt32LE(buffer.length - 8, 4);
+  const buffer = withTags(audio.buffer, 'Night Shore', 'Nóva', 'Afterglow');
   return { ...audio, buffer };
 }
 
@@ -414,8 +396,9 @@ test('imports tags, deduplicates bytes, edits and transfers playlists, and manag
 
 test('migrates a version one library in place and handles a later missing file', async ({
   page,
+  baseURL,
 }) => {
-  await page.route('**/PulseLite/seed', (route) =>
+  await page.route(new URL('./seed', baseURL).href, (route) =>
     route.fulfill({
       contentType: 'text/html',
       body: '<title>Migration fixture</title>',
