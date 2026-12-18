@@ -124,6 +124,50 @@ function setup(
 }
 
 describe('audio controller state machine', () => {
+  it('keeps history and active sources bounded for two simulated hours of repeat-all', async () => {
+    const { controller, media, resolveSource, state, advance } = setup();
+    let live = 0;
+    let peak = 0;
+    resolveSource.mockImplementation(async ({ id }) => {
+      live += 1;
+      peak = Math.max(peak, live);
+      return {
+        url: 'blob:' + id,
+        release() {
+          live--;
+        },
+      };
+    });
+    const queue = Array.from({ length: 40 }, (_, i) => ({
+      id: String(i),
+      title: 'Fixture ' + i,
+    }));
+    controller.enqueue(queue);
+    await settle();
+    controller.setRepeat('all');
+    controller.play();
+    for (let minute = 0; minute < 120; minute++) {
+      await settle();
+      media.ready();
+      expect(state().currentId).toBe(String(minute % queue.length));
+      expect(state().phase).toBe('playing');
+      for (let seconds = 5; seconds <= 60; seconds += 5) {
+        advance();
+        media.currentTime = seconds;
+        media.emit('timeupdate');
+      }
+      media.finish();
+    }
+    await settle();
+    expect(state().currentId).toBe('0');
+    expect(state().recentIds).toHaveLength(30);
+    expect(state().order).toHaveLength(queue.length);
+    expect(peak).toBe(1);
+    expect(live).toBe(1);
+    controller.dispose();
+    expect(live).toBe(0);
+  });
+
   it('keeps buffered playback after an offline hint and switches only after a media failure', async () => {
     let onlineNow = true;
     const resolveOffline = vi.fn(async ({ id }: { id: string }) =>
@@ -225,6 +269,43 @@ describe('audio controller state machine', () => {
       issue: 'data-budget',
       position: 31,
     });
+  });
+
+  it('grants one short extension for active progress and still caps retries', async () => {
+    vi.useFakeTimers();
+    const { controller, media, resolveSource, state } = setup();
+    try {
+      resolveSource.mockResolvedValueOnce({
+        url: 'https://audio.example/stream.wav',
+        bitrateKbps: 64,
+        release() {},
+      });
+      controller.enqueue([
+        {
+          id: 'remote',
+          title: 'Remote',
+          online: { authorization: 'user-confirmed', variants: [] },
+        },
+      ]);
+      controller.play();
+      await settle();
+      media.currentSrc = media.src;
+      await vi.advanceTimersByTimeAsync(11_750);
+      media.emit('progress');
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(media.play).toHaveBeenCalledTimes(1);
+      media.emit('progress');
+      await vi.advanceTimersByTimeAsync(250);
+      expect(media.play).toHaveBeenCalledTimes(2);
+      media.currentSrc = media.src;
+      await vi.advanceTimersByTimeAsync(11_750);
+      media.emit('progress');
+      await vi.advanceTimersByTimeAsync(250);
+      expect(state().issue).toBe('network');
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
+    }
   });
 
   it('never preloads remote audio and bounds a stalled media startup to one reload', async () => {

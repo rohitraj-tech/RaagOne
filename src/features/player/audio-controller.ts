@@ -40,6 +40,7 @@ export class AudioController {
   private source: AudioSource | null = null;
   private sourceRequest: AbortController | undefined;
   private mediaDeadline: ReturnType<typeof setTimeout> | undefined;
+  private lastMediaProgress = -Infinity;
   private retriedMedia = false;
   private sourceVersion = 0;
   private playVersion = 0;
@@ -603,10 +604,23 @@ export class AudioController {
       this.mediaDeadline !== undefined
     )
       return;
-    this.mediaDeadline = setTimeout(() => {
+    const timeout = this.options.bufferTimeoutMs ?? 12_000;
+    this.lastMediaProgress = -Infinity;
+    const expire = () => {
       this.mediaDeadline = undefined;
       this.recoverMedia();
-    }, this.options.bufferTimeoutMs ?? 12_000);
+    };
+    this.mediaDeadline = setTimeout(() => {
+      // Restarting an active progressive request can fetch overlapping ranges.
+      // Allow one bounded grace period, never extend an offline handoff or retry.
+      if (
+        !this.retriedMedia &&
+        !this.state.handoff.enabled &&
+        performance.now() - this.lastMediaProgress < Math.min(1000, timeout)
+      ) {
+        this.mediaDeadline = setTimeout(expire, timeout / 4);
+      } else expire();
+    }, timeout);
   }
 
   private clearMediaDeadline(): void {
@@ -767,6 +781,13 @@ export class AudioController {
   };
 
   private onTimeline = (event?: Event): void => {
+    if (
+      event?.type === 'progress' &&
+      this.mediaDeadline !== undefined &&
+      this.matchesSource()
+    ) {
+      this.lastMediaProgress = performance.now();
+    }
     if (
       !this.matchesSource() ||
       this.audio.readyState < HAVE_METADATA ||
