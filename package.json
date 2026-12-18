@@ -14,6 +14,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
+    "security:dependencies": "node config/check-lockfile.mjs && npm audit --include=dev --audit-level=moderate",
+    "security:secrets": "gitleaks git --redact=100 --log-opts=--all .",
     "test": "vitest run",
     "test:e2e": "playwright test"
   },
