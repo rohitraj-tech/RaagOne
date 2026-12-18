@@ -17,7 +17,8 @@
     "security:dependencies": "node config/check-lockfile.mjs && npm audit --include=dev --audit-level=moderate",
     "security:secrets": "gitleaks git --redact=100 --log-opts=--all .",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:perf": "playwright test --config=playwright.performance.config.ts"
   },
   "dependencies": {
     "react": "^19.2.0",

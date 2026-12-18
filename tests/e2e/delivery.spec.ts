@@ -113,6 +113,10 @@ interface DeliveryMetrics {
   click: number;
   first: number;
   rebufferCount: number;
+  waitingAt: number;
+  waitingMs: number;
+  loads: number[];
+  progress: number[];
 }
 
 declare global {
@@ -127,7 +131,7 @@ test('measures controlled delivery', async ({ browser }, testInfo) => {
       testInfo.project.name !== 'desktop',
     'Run the opt-in delivery benchmark with one desktop worker.',
   );
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   const baseURL = testInfo.project.use.baseURL;
   if (!baseURL)
     throw new Error('The delivery benchmark requires a preview URL.');
@@ -177,6 +181,10 @@ test('measures controlled delivery', async ({ browser }, testInfo) => {
             click: 0,
             first: 0,
             rebufferCount: 0,
+            waitingAt: 0,
+            waitingMs: 0,
+            loads: [],
+            progress: [],
           };
           window.deliveryMetrics = metrics;
           window.Audio = new Proxy(window.Audio, {
@@ -188,9 +196,21 @@ test('measures controlled delivery', async ({ browser }, testInfo) => {
               );
               audio.addEventListener('playing', () => {
                 if (!metrics.first) metrics.first = performance.now();
+                if (metrics.waitingAt)
+                  metrics.waitingMs += performance.now() - metrics.waitingAt;
+                metrics.waitingAt = 0;
               });
+              audio.addEventListener('loadstart', () =>
+                metrics.loads.push(performance.now()),
+              );
+              audio.addEventListener('progress', () =>
+                metrics.progress.push(performance.now()),
+              );
               audio.addEventListener('waiting', () => {
-                if (metrics.first) metrics.rebufferCount += 1;
+                if (metrics.first && !metrics.waitingAt) {
+                  metrics.rebufferCount += 1;
+                  metrics.waitingAt = performance.now();
+                }
               });
               return audio;
             },
@@ -219,7 +239,7 @@ test('measures controlled delivery', async ({ browser }, testInfo) => {
         await play.click();
         await expect
           .poll(() => page.evaluate(() => window.deliveryMetrics.first), {
-            timeout: 15_000,
+            timeout: 32_000,
           })
           .toBeGreaterThan(0);
         await page.evaluate(
@@ -245,7 +265,12 @@ test('measures controlled delivery', async ({ browser }, testInfo) => {
               .every(({ closed }) => closed),
           )
           .toBe(true);
-        const metrics = await page.evaluate(() => window.deliveryMetrics);
+        const metrics = await page.evaluate(() => {
+          const sample = window.deliveryMetrics;
+          if (sample.waitingAt)
+            sample.waitingMs += performance.now() - sample.waitingAt;
+          return sample;
+        });
         const sample = {
           profile: profile.name,
           browser: browser.version(),
@@ -253,6 +278,16 @@ test('measures controlled delivery', async ({ browser }, testInfo) => {
           bitrateKbps: profile.bitrate,
           firstPlayingMs: Math.round(metrics.first - metrics.click),
           rebufferEvents: metrics.rebufferCount,
+          rebufferMs: Math.round(metrics.waitingMs),
+          loadStartsMs: metrics.loads.map((time) =>
+            Math.round(time - metrics.click),
+          ),
+          progressBeforeRetry: metrics.progress.filter(
+            (time) => time < (metrics.loads[1] ?? metrics.first),
+          ).length,
+          responses: fixture.requests
+            .filter((r) => r.method === 'GET')
+            .map((r) => [r.range, r.bytesWritten]),
           payloadBytesWritten: fixture.requests.reduce(
             (sum, request) => sum + request.bytesWritten,
             0,
