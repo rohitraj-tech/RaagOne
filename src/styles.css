@@ -795,3 +795,33 @@ p {
     min-width: 32px;
   }
 }
+.online-form {
+  margin-top: 16px;
+}
+
+.online-form label:not(.online-consent),
+.online-quality {
+  display: grid;
+  gap: 5px;
+}
+
+.online-form :is(input:not([type='checkbox']), select),
+.online-quality select {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #0b1423;
+}
+
+.online-variant {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.online-consent input {
+  margin-right: 8px;
+}

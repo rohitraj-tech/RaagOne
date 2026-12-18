@@ -2,6 +2,11 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
 import { LocalAudioLibrary } from './features/audio-sources/local-audio';
+import {
+  networkHints,
+  prepareOnlineAudio,
+  type QualityPreset,
+} from './features/audio-sources/online-source';
 import { IndexedDbPlaybackStore } from './features/offline-storage/playback-store';
 import { AudioController } from './features/player/audio-controller';
 import { connectMediaSession } from './features/player/media-session';
@@ -13,9 +18,20 @@ if (!container) throw new Error('PulseLite could not find its app root.');
 
 const storage = new IndexedDbPlaybackStore(window.indexedDB);
 const library = new LocalAudioLibrary(storage);
-const controller = new AudioController(new Audio(), {
+const audio = new Audio();
+let qualityPreset: QualityPreset = 'auto';
+const controller = new AudioController(audio, {
   storage,
-  resolveSource: (track) => library.resolve(track),
+  resolveSource: (track, signal) =>
+    track.online
+      ? prepareOnlineAudio(track.online, {
+          preset: qualityPreset,
+          connection: networkHints(navigator),
+          canPlay: (type) => audio.canPlayType(type),
+          signal,
+          appOrigin: window.location.origin,
+        })
+      : library.resolve(track, signal),
 });
 const lifecycle = new AbortController();
 const disconnectMediaSession = connectMediaSession(
@@ -43,6 +59,7 @@ const preferences = storage.readPreferences().catch(() => {
 void Promise.all([controller.restore(), preferences]).then(
   ([, savedPreferences]) => {
     if (lifecycle.signal.aborted) return;
+    qualityPreset = savedPreferences?.qualityPreset ?? 'auto';
     root.render(
       <StrictMode>
         <App
@@ -50,6 +67,9 @@ void Promise.all([controller.restore(), preferences]).then(
           library={library}
           store={storage}
           initialPreferences={savedPreferences ?? defaultPreferences}
+          setQualityPreset={(preset) => {
+            qualityPreset = preset;
+          }}
         />
       </StrictMode>,
     );

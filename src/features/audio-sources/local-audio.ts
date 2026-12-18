@@ -94,11 +94,16 @@ export class LocalAudioLibrary {
     }
   }
 
-  async resolve(track: Track): Promise<AudioSource | null> {
+  async resolve(
+    track: Track,
+    signal?: AbortSignal,
+  ): Promise<AudioSource | null> {
+    signal?.throwIfAborted();
     const file =
       this.temporaryFiles.get(track.id) ??
       (await this.store.readFile(track.id));
     if (!file) return null;
+    signal?.throwIfAborted();
     const url = URL.createObjectURL(file);
     return { url, release: () => URL.revokeObjectURL(url) };
   }

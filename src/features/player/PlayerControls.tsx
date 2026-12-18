@@ -5,6 +5,7 @@ import type { PlaybackIssue, Repeat } from './model';
 
 const descriptions: Record<PlaybackIssue, string> = {
   missing: 'Audio file missing. Add the original file again to play it.',
+  'remote-missing': 'The online audio file is no longer available.',
   network: 'The audio connection failed. Try playback again.',
   unsupported: 'This audio could not be decoded. Try a supported format.',
   autoplay: 'Your browser blocked playback. Press Play to try again.',
@@ -69,6 +70,9 @@ export function PlayerControls({
             <p role="status">
               {state.issue ? descriptions[state.issue] : statuses[state.phase]}
             </p>
+            {state.bitrateKbps !== null && (
+              <span className="muted">{state.bitrateKbps} kbps</span>
+            )}
           </div>
         </div>
         <div className="player-center">

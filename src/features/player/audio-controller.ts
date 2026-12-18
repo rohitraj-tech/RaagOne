@@ -7,16 +7,18 @@ import type {
   Track,
 } from './model';
 import { shuffleOrder } from './playback-order';
+import { SourceLoadError } from './model';
 
 const HAVE_METADATA = 1;
 const HAVE_FUTURE_DATA = 3;
 const SAVE_INTERVAL_MS = 5_000;
 
 interface ControllerOptions {
-  resolveSource(track: Track): Promise<AudioSource | null>;
+  resolveSource(track: Track, signal: AbortSignal): Promise<AudioSource | null>;
   storage: PlaybackStorage;
   random?: () => number;
   now?: () => number;
+  bufferTimeoutMs?: number;
 }
 
 export class AudioController {
@@ -24,6 +26,9 @@ export class AudioController {
   private readonly listeners = new Set<() => void>();
   private readonly events = new AbortController();
   private source: AudioSource | null = null;
+  private sourceRequest: AbortController | undefined;
+  private mediaDeadline: ReturnType<typeof setTimeout> | undefined;
+  private retriedMedia = false;
   private sourceVersion = 0;
   private playVersion = 0;
   private wantsPlayback = false;
@@ -53,6 +58,7 @@ export class AudioController {
       seekable: false,
       storageWarning: false,
       playRequested: false,
+      bitrateKbps: null,
     };
 
     const { signal } = this.events;
@@ -65,7 +71,15 @@ export class AudioController {
     ]) {
       audio.addEventListener(event, this.onTimeline, { signal });
     }
-    for (const event of ['canplay', 'playing', 'waiting', 'stalled', 'pause']) {
+    for (const event of [
+      'canplay',
+      'playing',
+      'waiting',
+      'stalled',
+      'pause',
+      'seeking',
+      'seeked',
+    ]) {
       audio.addEventListener(event, this.onTransport, { signal });
     }
     audio.addEventListener('ended', this.onEnded, { signal });
@@ -195,6 +209,7 @@ export class AudioController {
         position: 0,
         duration: null,
         seekable: false,
+        bitrateKbps: null,
       });
     }
     this.flush();
@@ -266,9 +281,23 @@ export class AudioController {
 
   pause(): void {
     if (this.disposed || this.state.currentId === null) return;
+    const { phase, currentId, queue } = this.state;
+    if (
+      queue.some((track) => track.id === currentId && track.online) &&
+      phase !== 'error' &&
+      phase !== 'ended'
+    ) {
+      const position = this.readPosition();
+      this.sourceVersion += 1;
+      this.cancelPlay();
+      this.releaseSource();
+      this.pendingSeek = null;
+      this.update({ phase: 'paused', position, seekable: false });
+      this.flush();
+      return;
+    }
     this.cancelPlay();
     this.audio.pause();
-    const { phase } = this.state;
     const keepPhase =
       phase === 'error' ||
       phase === 'ended' ||
@@ -387,16 +416,20 @@ export class AudioController {
     this.pendingSeek = position > 0 ? position : null;
     this.update({
       currentId: track.id,
-      phase: 'loading',
+      phase: track.online && !play ? 'paused' : 'loading',
       issue: null,
       position,
       duration: null,
       seekable: false,
+      bitrateKbps: null,
     });
     this.flush();
+    if (track.online && !play) return;
 
+    const request = new AbortController();
+    this.sourceRequest = request;
     try {
-      const source = await this.options.resolveSource(track);
+      const source = await this.options.resolveSource(track, request.signal);
       // Source lookups can finish after a newer selection or disposal.
       if (version !== this.sourceVersion) {
         source?.release();
@@ -408,28 +441,49 @@ export class AudioController {
       }
 
       this.source = source;
-      this.audio.src = source.url;
-      this.audio.load();
+      this.retriedMedia = false;
+      this.update({ bitrateKbps: source.bitrateKbps ?? null });
+      this.installSource(source);
       if (this.wantsPlayback) this.startPlayback();
-    } catch {
-      if (version === this.sourceVersion) this.fail('unavailable');
+    } catch (error) {
+      if (version === this.sourceVersion)
+        this.fail(
+          error instanceof SourceLoadError ? error.issue : 'unavailable',
+        );
+    } finally {
+      if (this.sourceRequest === request) this.sourceRequest = undefined;
     }
   }
 
+  private installSource(source: AudioSource): void {
+    const online = source.bitrateKbps !== undefined;
+    this.audio.crossOrigin = online ? 'anonymous' : null;
+    this.audio.preload = online ? 'none' : 'metadata';
+    this.audio.src = source.url;
+    this.audio.load();
+  }
+
   private releaseSource(): void {
+    this.sourceRequest?.abort();
+    this.sourceRequest = undefined;
     const source = this.source;
     this.source = null;
+    this.resetElement();
+    source?.release();
+  }
+
+  private resetElement(): void {
     this.audio.pause();
     // Reset pending media tasks and play promises before revoking the old URL.
     this.audio.removeAttribute('src');
     this.audio.load();
-    source?.release();
   }
 
   private startPlayback(): void {
     if (this.pendingPlay || !this.wantsPlayback) return;
     const attempt = ++this.playVersion;
     this.pendingPlay = true;
+    this.startMediaDeadline();
     this.update({
       phase:
         this.audio.readyState >= HAVE_FUTURE_DATA ? 'loading' : 'buffering',
@@ -464,9 +518,46 @@ export class AudioController {
   }
 
   private cancelPlay(): void {
+    this.clearMediaDeadline();
     this.playVersion += 1;
     this.wantsPlayback = false;
     this.pendingPlay = false;
+  }
+
+  private startMediaDeadline(): void {
+    if (
+      this.source?.bitrateKbps === undefined ||
+      !this.wantsPlayback ||
+      this.mediaDeadline !== undefined
+    )
+      return;
+    this.mediaDeadline = setTimeout(() => {
+      this.mediaDeadline = undefined;
+      this.recoverMedia();
+    }, this.options.bufferTimeoutMs ?? 12_000);
+  }
+
+  private clearMediaDeadline(): void {
+    clearTimeout(this.mediaDeadline);
+    this.mediaDeadline = undefined;
+  }
+
+  private recoverMedia(): void {
+    if (!this.source || !this.wantsPlayback || this.retriedMedia) {
+      this.fail('network');
+      return;
+    }
+    // Restart the same representation once. Preserve a pending seek or the last
+    // playback position when resetting the element cancels its current request.
+    const position = this.readPosition();
+    this.cancelPlay();
+    this.retriedMedia = true;
+    this.pendingSeek = position > 0 ? position : null;
+    this.wantsPlayback = true;
+    this.resetElement();
+    this.installSource(this.source);
+    this.update({ position, seekable: false, duration: null });
+    this.startPlayback();
   }
 
   private skip(direction: 1 | -1, automatic = false): void {
@@ -535,6 +626,8 @@ export class AudioController {
         this.audio.readyState >= HAVE_FUTURE_DATA && !this.audio.seeking
           ? 'playing'
           : 'buffering';
+      if (phase === 'playing') this.clearMediaDeadline();
+      else this.startMediaDeadline();
       const { currentId, recentIds = [] } = this.state;
       if (phase === 'playing' && currentId && recentIds[0] !== currentId) {
         this.update({
@@ -549,12 +642,17 @@ export class AudioController {
         this.update({ phase });
       }
     } else if (this.wantsPlayback && this.pendingPlay) {
+      this.startMediaDeadline();
       this.update({ phase: 'buffering' });
     } else if (
       this.audio.readyState >= HAVE_METADATA ||
       this.state.phase === 'playing'
     ) {
       const wasPlaying = this.wantsPlayback;
+      if (wasPlaying && this.source?.bitrateKbps !== undefined) {
+        this.pause();
+        return;
+      }
       this.cancelPlay();
       this.update({ phase: 'paused' });
       if (wasPlaying) this.flush();
@@ -592,6 +690,10 @@ export class AudioController {
     if (!this.source || this.audio.src !== this.source.url || !this.audio.error)
       return;
     const { code } = this.audio.error;
+    if (code === 2 && this.source.bitrateKbps !== undefined) {
+      this.recoverMedia();
+      return;
+    }
     this.fail(
       code === 2
         ? 'network'
@@ -609,9 +711,11 @@ export class AudioController {
   };
 
   private fail(issue: PlaybackIssue): void {
+    const position = this.readPosition();
     this.cancelPlay();
-    this.audio.pause();
-    this.update({ phase: 'error', issue });
+    if (this.source?.bitrateKbps !== undefined) this.releaseSource();
+    else this.audio.pause();
+    this.update({ phase: 'error', issue, position, seekable: false });
     this.flush();
   }
 

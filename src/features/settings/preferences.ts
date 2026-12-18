@@ -1,3 +1,5 @@
+import type { QualityPreset } from '../audio-sources/online-source';
+
 export interface Playlist {
   id: string;
   name: string;
@@ -8,6 +10,7 @@ export interface Preferences {
   favorites: string[];
   playlists: Playlist[];
   budgetMb: number;
+  qualityPreset?: QualityPreset;
 }
 
 export const defaultPreferences: Preferences = {

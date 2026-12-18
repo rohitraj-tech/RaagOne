@@ -47,7 +47,7 @@ export function TrackList({
               <span>{track.title}</span>
               <small>
                 {[track.artist, track.album].filter(Boolean).join(' · ') ||
-                  'Local audio'}
+                  (track.online ? 'Online audio' : 'Local audio')}
               </small>
             </span>
           </button>

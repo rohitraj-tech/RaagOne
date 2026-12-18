@@ -1,6 +1,6 @@
 # PulseLite
 
-PulseLite is a lightweight, privacy-focused music player for local audio. It includes a persistent player, search, playlists, favorites and offline library access.
+PulseLite is a lightweight, privacy-focused music player for local files and explicitly authorized online audio. It includes a persistent player, search, playlists, favorites and offline access to saved local files.
 
 ## Local development
 
@@ -32,4 +32,4 @@ Set `PULSELITE_TEST_BROWSER_CHANNEL=chrome` in your shell to use an installed Go
 
 GitHub Actions uses `GITHUB_REPOSITORY` to build a project site at `/<repository-name>/` or a user or organization site at `/`. For a custom domain or local build, set `PULSELITE_BASE_PATH` explicitly. Publish the contents of `dist/` after deployment approval. The CI workflow runs verification and has read-only repository permissions.
 
-[Foundation and module boundaries](docs/foundation.md) · [Playback engine](docs/playback.md) · [Local library and playlists](docs/library.md) · [Interface and artwork](docs/interface.md) · [Product and architecture design](docs/pulselite-design.md)
+[Foundation and module boundaries](docs/foundation.md) · [Playback engine](docs/playback.md) · [Audio delivery](docs/audio-delivery.md) · [Local library and playlists](docs/library.md) · [Interface and artwork](docs/interface.md) · [Product and architecture design](docs/pulselite-design.md)

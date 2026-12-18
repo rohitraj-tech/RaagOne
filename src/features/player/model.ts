@@ -1,3 +1,5 @@
+import type { OnlineSource } from '../audio-sources/online-source';
+
 export interface Track {
   id: string;
   title: string;
@@ -7,6 +9,7 @@ export interface Track {
   byteLength?: number;
   fingerprint?: string;
   addedAt?: number;
+  online?: OnlineSource;
 }
 
 export type Repeat = 'off' | 'all' | 'one';
@@ -14,7 +17,12 @@ export type PlaybackPhase =
   'idle' | 'loading' | 'paused' | 'buffering' | 'playing' | 'ended' | 'error';
 
 export type PlaybackIssue =
-  'missing' | 'network' | 'unsupported' | 'autoplay' | 'unavailable';
+  | 'missing'
+  | 'remote-missing'
+  | 'network'
+  | 'unsupported'
+  | 'autoplay'
+  | 'unavailable';
 
 export interface PlaybackSession {
   queue: readonly Track[];
@@ -35,11 +43,19 @@ export interface PlaybackState extends PlaybackSession {
   duration: number | null;
   seekable: boolean;
   storageWarning: boolean;
+  bitrateKbps: number | null;
 }
 
 export interface AudioSource {
   url: string;
+  bitrateKbps?: number;
   release(): void;
+}
+
+export class SourceLoadError extends Error {
+  constructor(readonly issue: PlaybackIssue) {
+    super(issue);
+  }
 }
 
 export interface PlaybackStorage {

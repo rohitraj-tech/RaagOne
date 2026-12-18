@@ -1,12 +1,17 @@
 import { useState } from 'react';
 import { Icon } from '../../shared/components/Icon';
+import { presets, type QualityPreset } from '../audio-sources/online-source';
 
 export function SettingsView({
   budgetMb,
   save,
+  qualityPreset,
+  saveQuality,
 }: {
   budgetMb: number;
   save: (budget: number) => Promise<boolean>;
+  qualityPreset: QualityPreset;
+  saveQuality: (preset: QualityPreset) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState(String(budgetMb));
   const [saved, setSaved] = useState(false);
@@ -20,8 +25,8 @@ export function SettingsView({
         <h2>Listening data budget</h2>
       </div>
       <p>
-        Your budget is stored on this device. PulseLite currently plays local
-        files, so audio transfer is 0 MB.
+        Your budget is stored on this device. Local audio uses no network data.
+        Your browser does not report exact transfer totals for online playback.
       </p>
       <form
         className="inline-form"
@@ -53,6 +58,24 @@ export function SettingsView({
         </button>
       </form>
       {saved && <p role="status">Budget updated.</p>}
+      <label className="online-quality">
+        Online audio quality
+        <select
+          value={qualityPreset}
+          onChange={(event) =>
+            void saveQuality(event.currentTarget.value as QualityPreset)
+          }
+        >
+          {Object.entries(presets).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p>
+        Quality is chosen before online playback using the available variants.
+      </p>
     </section>
   );
 }

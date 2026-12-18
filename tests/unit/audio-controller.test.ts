@@ -115,6 +115,39 @@ function setup(saved?: PlaybackSession) {
 }
 
 describe('audio controller state machine', () => {
+  it('never preloads remote audio and bounds a stalled media startup to one reload', async () => {
+    vi.useFakeTimers();
+    const { controller, media, resolveSource, state } = setup();
+    const remote = {
+      id: 'stream',
+      title: 'Stream',
+      online: {
+        authorization: 'user-confirmed' as const,
+        variants: [],
+      },
+    };
+    try {
+      resolveSource.mockResolvedValueOnce({
+        url: 'https://audio.example/stream.wav',
+        bitrateKbps: 64,
+        release() {},
+      });
+      controller.enqueue([remote]);
+      expect(state().phase).toBe('paused');
+      expect(resolveSource).not.toHaveBeenCalled();
+      controller.play();
+      await settle();
+      await vi.advanceTimersByTimeAsync(24_000);
+      expect(media.play).toHaveBeenCalledTimes(2);
+      expect(resolveSource).toHaveBeenCalledTimes(1);
+      expect(state()).toMatchObject({ phase: 'error', issue: 'network' });
+      expect(media.src).toBe('');
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it('preserves a collection through shuffle and import, then opens library order for an outside selection', async () => {
     const { controller, state, start, storage } = setup();
     await start();

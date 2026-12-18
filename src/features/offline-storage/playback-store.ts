@@ -109,6 +109,10 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
     return keys.filter((key): key is string => typeof key === 'string');
   }
 
+  async saveOnlineTrack(track: Track): Promise<void> {
+    await this.request(catalogStore, 'readwrite', (store) => store.add(track));
+  }
+
   importFiles(
     entries: readonly LibraryImport[],
   ): Promise<{ tracks: Track[]; duplicates: number }> {

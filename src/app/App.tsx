@@ -6,12 +6,15 @@ import {
   useSyncExternalStore,
 } from 'react';
 import type { LocalAudioLibrary } from '../features/audio-sources/local-audio';
+import { OnlineSourceForm } from '../features/audio-sources/OnlineSourceForm';
+import type { QualityPreset } from '../features/audio-sources/online-source';
 import { DataUsagePanel } from '../features/data-budget/DataUsagePanel';
 import { EmptyTracks, TrackList } from '../features/library/TrackList';
 import { OfflinePanel } from '../features/offline-storage/OfflinePanel';
 import type { IndexedDbPlaybackStore } from '../features/offline-storage/playback-store';
 import type { AudioController } from '../features/player/audio-controller';
 import { PlayerControls } from '../features/player/PlayerControls';
+import type { Track } from '../features/player/model';
 import { PlaylistsView } from '../features/playlists/PlaylistsView';
 import { LibrarySearch } from '../features/search/LibrarySearch';
 import { SettingsView } from '../features/settings/SettingsView';
@@ -47,11 +50,13 @@ export function App({
   library,
   store,
   initialPreferences,
+  setQualityPreset,
 }: {
   controller: AudioController;
   library: LocalAudioLibrary;
   store: IndexedDbPlaybackStore;
   initialPreferences: Preferences;
+  setQualityPreset: (preset: QualityPreset) => void;
 }) {
   const page = useSyncExternalStore(subscribeToPage, readPage);
   const tracks = useSyncExternalStore(
@@ -89,6 +94,7 @@ export function App({
     setPreferences(latestPreferences.current);
     try {
       committedPreferences.current = await store.updatePreferences(change);
+      setQualityPreset(committedPreferences.current.qualityPreset ?? 'auto');
       if (preferenceEdit.current === edit) {
         latestPreferences.current = committedPreferences.current;
         setPreferences(committedPreferences.current);
@@ -102,6 +108,15 @@ export function App({
       controller.reportStorageWarning();
       return false;
     }
+  }
+
+  async function addOnlineTrack(track: Track) {
+    try {
+      await store.saveOnlineTrack(track);
+    } catch {
+      throw new Error('Online audio could not be saved on this device.');
+    }
+    controller.enqueue([track]);
   }
 
   async function addMusic(files: File[]) {
@@ -167,7 +182,10 @@ export function App({
   );
   const storagePanels = (
     <aside className="utility-column" aria-label="Listening information">
-      <DataUsagePanel budgetMb={preferences.budgetMb} />
+      <DataUsagePanel
+        budgetMb={preferences.budgetMb}
+        hasOnlineSources={tracks.some((track) => Boolean(track.online))}
+      />
       <OfflinePanel store={store} tracks={tracks} />
     </aside>
   );
@@ -306,7 +324,7 @@ export function App({
           {page.id === 'library' && (
             <section className="content-panel stack">
               <div className="section-heading">
-                <h2>Local tracks</h2>
+                <h2>Library tracks</h2>
                 <span className="muted">
                   {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
                 </span>
@@ -325,6 +343,7 @@ export function App({
                 tracks={tracks}
                 {...listProps}
               />
+              <OnlineSourceForm add={addOnlineTrack} />
             </section>
           )}
           {page.id === 'favorites' && (
@@ -373,6 +392,13 @@ export function App({
             <div className="dashboard">
               <SettingsView
                 budgetMb={preferences.budgetMb}
+                qualityPreset={preferences.qualityPreset ?? 'auto'}
+                saveQuality={(qualityPreset) =>
+                  savePreferences((previous) => ({
+                    ...previous,
+                    qualityPreset,
+                  }))
+                }
                 save={(budgetMb) =>
                   savePreferences((previous) => ({ ...previous, budgetMb }))
                 }
@@ -508,9 +534,9 @@ function QueueView({
 }
 
 function NowPlaying({ controller }: { controller: AudioController }) {
-  const title = useSyncExternalStore(controller.subscribe, () => {
+  const track = useSyncExternalStore(controller.subscribe, () => {
     const { currentId, queue } = controller.getSnapshot();
-    return queue.find(({ id }) => id === currentId)?.title;
+    return queue.find(({ id }) => id === currentId);
   });
   return (
     <section className="now-playing">
@@ -518,8 +544,8 @@ function NowPlaying({ controller }: { controller: AudioController }) {
         <Icon name="pulse" size={56} />
       </div>
       <div className="stack">
-        <h2>{title ?? 'No track selected'}</h2>
-        {title && <p>Local audio</p>}
+        <h2>{track?.title ?? 'No track selected'}</h2>
+        {track && <p>{track.online ? 'Online audio' : 'Local audio'}</p>}
         <a className="text-link" href="#queue">
           Open playback queue <Icon name="arrow" size={18} />
         </a>
