@@ -8,6 +8,7 @@ import {
   type QualityPreset,
 } from './features/audio-sources/online-source';
 import { IndexedDbPlaybackStore } from './features/offline-storage/playback-store';
+import { OfflineCache } from './features/offline-storage/offline-cache';
 import { AudioController } from './features/player/audio-controller';
 import { connectMediaSession } from './features/player/media-session';
 import { defaultPreferences } from './features/settings/preferences';
@@ -19,18 +20,20 @@ if (!container) throw new Error('PulseLite could not find its app root.');
 const storage = new IndexedDbPlaybackStore(window.indexedDB);
 const library = new LocalAudioLibrary(storage);
 const audio = new Audio();
+const offline = new OfflineCache(storage, (type) => audio.canPlayType(type));
 let qualityPreset: QualityPreset = 'auto';
 const controller = new AudioController(audio, {
   storage,
-  resolveSource: (track, signal) =>
+  resolveSource: async (track, signal) =>
     track.online
-      ? prepareOnlineAudio(track.online, {
+      ? ((await offline.resolve(track, signal)) ??
+        prepareOnlineAudio(track.online, {
           preset: qualityPreset,
           connection: networkHints(navigator),
           canPlay: (type) => audio.canPlayType(type),
           signal,
           appOrigin: window.location.origin,
-        })
+        }))
       : library.resolve(track, signal),
 });
 const lifecycle = new AbortController();
@@ -66,6 +69,7 @@ void Promise.all([controller.restore(), preferences]).then(
           controller={controller}
           library={library}
           store={storage}
+          offline={offline}
           initialPreferences={savedPreferences ?? defaultPreferences}
           setQualityPreset={(preset) => {
             qualityPreset = preset;
@@ -78,6 +82,7 @@ void Promise.all([controller.restore(), preferences]).then(
 
 import.meta.hot?.dispose(() => {
   lifecycle.abort();
+  offline.cancel();
   disconnectMediaSession();
   controller.dispose();
   root.unmount();

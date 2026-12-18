@@ -40,10 +40,12 @@ export async function audioFixture({
   latencyMs,
   bytesPerSecond,
   durationSeconds = 42,
+  interruptAfterBytes,
 }: {
   latencyMs: number;
   bytesPerSecond: number;
   durationSeconds?: number;
+  interruptAfterBytes?: number;
 }) {
   const sounds = new Map([
     ['/economy.wav', wav(8000, 8, durationSeconds)],
@@ -96,6 +98,13 @@ export async function audioFixture({
       }
       function send(offset: number, target: ServerResponse) {
         if (target.destroyed || !data) return;
+        if (
+          interruptAfterBytes !== undefined &&
+          entry.bytesWritten >= interruptAfterBytes
+        ) {
+          target.destroy();
+          return;
+        }
         const next = Math.min(offset + 2048, end + 1);
         const bytes = data.subarray(offset, next);
         entry.bytesWritten += bytes.length;

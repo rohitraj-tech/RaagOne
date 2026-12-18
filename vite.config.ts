@@ -18,10 +18,13 @@ export default defineConfig(({ command, mode }) => {
       tailwindcss(),
       VitePWA({
         registerType: 'prompt',
+        injectRegister: false,
+        scope: base,
         manifest: {
           id: base,
           name: 'PulseLite',
           short_name: 'PulseLite',
+          description: 'Play local and authorized audio online or offline.',
           start_url: base,
           scope: base,
           display: 'standalone',
@@ -33,6 +36,8 @@ export default defineConfig(({ command, mode }) => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
           globPatterns: ['**/*.{html,js,css,png,webp,webmanifest}'],
           navigateFallback: 'index.html',
         },

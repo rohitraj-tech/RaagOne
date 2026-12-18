@@ -283,7 +283,9 @@ export class AudioController {
     if (this.disposed || this.state.currentId === null) return;
     const { phase, currentId, queue } = this.state;
     if (
-      queue.some((track) => track.id === currentId && track.online) &&
+      (this.source?.bitrateKbps !== undefined ||
+        (!this.source &&
+          queue.some((track) => track.id === currentId && track.online))) &&
       phase !== 'error' &&
       phase !== 'ended'
     ) {
@@ -304,6 +306,14 @@ export class AudioController {
       (phase === 'loading' && !this.source);
     this.update({ phase: keepPhase ? phase : 'paused' });
     this.flush();
+  }
+
+  updateTrack(track: Track): void {
+    this.update({
+      queue: this.state.queue.map((item) =>
+        item.id === track.id ? track : item,
+      ),
+    });
   }
 
   next(): void {

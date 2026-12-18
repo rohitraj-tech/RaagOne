@@ -1,0 +1,301 @@
+import { expect, test, type Page } from '@playwright/test';
+import { audioFixture } from './audio-fixture';
+import { updateFixture } from './update-fixture';
+
+function nav(page: Page) {
+  return page.getByRole('navigation', { name: 'Application' });
+}
+
+async function source(
+  page: Page,
+  origin: string,
+  title: string,
+  offlineAllowed = true,
+) {
+  if (!(await page.getByLabel('Online audio title').isVisible())) {
+    await page.getByText('Add online audio', { exact: true }).click();
+  }
+  await page.getByLabel('Online audio title').fill(title);
+  await page.getByLabel('Audio URL').fill(`${origin}/economy.wav`);
+  await page.getByLabel('Audio format').selectOption({ label: 'WAV' });
+  await page.getByLabel('Bitrate (kbps)').fill('64');
+  await page.getByRole('checkbox', { name: /permission to play/ }).check();
+  if (offlineAllowed)
+    await page
+      .getByRole('checkbox', { name: /permission to save offline copies/ })
+      .check();
+  await page.getByRole('button', { name: 'Save online audio' }).click();
+  await expect(
+    page.getByText('Online audio added to your library.'),
+  ).toBeVisible();
+}
+
+async function start(page: Page, title: string) {
+  await page
+    .getByRole('button', { name: `Download ${title}`, exact: true })
+    .click();
+}
+
+test('requires offline consent and plays a completed copy after an offline reload', async ({
+  page,
+  context,
+}) => {
+  const fixture = await audioFixture({
+    latencyMs: 0,
+    bytesPerSecond: 2 * 1024 * 1024,
+  });
+  try {
+    await page.goto('./#library');
+    await source(page, fixture.origin, 'Offline tone', false);
+    await expect(
+      page.getByRole('button', { name: 'Download Offline tone' }),
+    ).toHaveCount(0);
+    expect(fixture.requests).toHaveLength(0);
+    await page
+      .getByRole('checkbox', {
+        name: 'Permission to save Offline tone offline',
+      })
+      .click();
+    await start(page, 'Offline tone');
+    await expect(
+      page.getByText('Available offline', { exact: true }),
+    ).toBeVisible();
+    expect(
+      fixture.requests.map(({ method, range }) => ({ method, range })),
+    ).toEqual([{ method: 'GET', range: undefined }]);
+    await expect
+      .poll(() =>
+        page.evaluate(() => Boolean(navigator.serviceWorker.controller)),
+      )
+      .toBe(true);
+    await context.setOffline(true);
+    await page.reload();
+    await expect(
+      page.getByText('Available offline', { exact: true }),
+    ).toBeVisible();
+    const player = page.getByRole('region', { name: 'Playback controls' });
+    await player.getByRole('button', { name: 'Play', exact: true }).click();
+    await expect(player.getByRole('status')).toHaveText('Playing');
+    expect(fixture.requests).toHaveLength(1);
+    await page
+      .getByRole('checkbox', {
+        name: 'Permission to save Offline tone offline',
+      })
+      .click();
+    await expect(
+      page.getByText('Available offline', { exact: true }),
+    ).toHaveCount(0);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('cancels a partial download and rejects a broken connection without publishing either copy', async ({
+  page,
+}) => {
+  const slow = await audioFixture({ latencyMs: 0, bytesPerSecond: 12 * 1024 });
+  const interrupted = await audioFixture({
+    latencyMs: 0,
+    bytesPerSecond: 64 * 1024,
+    interruptAfterBytes: 8192,
+  });
+  try {
+    await page.goto('./#library');
+    await source(page, slow.origin, 'Cancel tone');
+    await start(page, 'Cancel tone');
+    const progress = page.getByRole('progressbar', {
+      name: 'Downloading Cancel tone',
+    });
+    await expect
+      .poll(async () => Number(await progress.getAttribute('value')))
+      .toBeGreaterThan(0);
+    await page.getByRole('button', { name: 'Cancel download' }).click();
+    await expect(page.getByText('Download cancelled.')).toBeVisible();
+    await expect.poll(() => slow.requests[0]?.closed).toBe(true);
+    await source(page, interrupted.origin, 'Broken tone');
+    await start(page, 'Broken tone');
+    await expect(page.getByRole('alert')).toContainText(
+      'The download could not finish.',
+    );
+    await page.reload();
+    await expect(
+      page.getByText('Available offline', { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Download Broken tone', exact: true }),
+    ).toBeEnabled();
+  } finally {
+    await slow.close();
+    await interrupted.close();
+  }
+});
+
+test('reports quota failure and blocks metered downloads unless enabled', async ({
+  page,
+}) => {
+  const fixture = await audioFixture({
+    latencyMs: 0,
+    bytesPerSecond: 2 * 1024 * 1024,
+  });
+  try {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'connection', {
+        configurable: true,
+        value: { saveData: true },
+      });
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (this.name === 'offline-audio')
+          throw new DOMException('Quota reached', 'QuotaExceededError');
+        return key === undefined
+          ? put.call(this, value)
+          : put.call(this, value, key);
+      };
+    });
+    await page.goto('./#library');
+    await source(page, fixture.origin, 'Quota tone');
+    await start(page, 'Quota tone');
+    await expect(page.getByRole('alert')).toContainText('Downloads are paused');
+    expect(fixture.requests).toHaveLength(0);
+    await nav(page).getByRole('link', { name: 'Settings' }).click();
+    await page
+      .getByRole('checkbox', {
+        name: 'Allow downloads over cellular or data-saving connections',
+      })
+      .check();
+    await page.getByRole('button', { name: 'Save cache settings' }).click();
+    await expect(
+      page.getByText('Offline storage settings saved.'),
+    ).toBeVisible();
+    await nav(page).getByRole('link', { name: 'Music library' }).click();
+    await start(page, 'Quota tone');
+    await expect(page.getByRole('alert')).toContainText(
+      'Device storage is full.',
+    );
+    await page.reload();
+    await expect(
+      page.getByText('Available offline', { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Download Quota tone', exact: true }),
+    ).toBeEnabled();
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('enforces the cache limit with least-recently-used eviction and preserves imported audio', async ({
+  page,
+}) => {
+  const fixture = await audioFixture({
+    durationSeconds: 70,
+    latencyMs: 0,
+    bytesPerSecond: 2 * 1024 * 1024,
+  });
+  try {
+    await page.goto('./#settings');
+    await page
+      .getByRole('spinbutton', { name: 'Cache size limit (MiB)' })
+      .fill('1');
+    await page.getByRole('button', { name: 'Save cache settings' }).click();
+    await expect(
+      page.getByText('Offline storage settings saved.'),
+    ).toBeVisible();
+    await nav(page).getByRole('link', { name: 'Music library' }).click();
+    const response = await page.request.get(fixture.origin + '/economy.wav');
+    await page.getByLabel('Add audio files').setInputFiles({
+      name: 'My local tone.wav',
+      mimeType: 'audio/wav',
+      buffer: await response.body(),
+    });
+    await expect(
+      page.getByRole('button', { name: 'My local tone.wav', exact: true }),
+    ).toBeVisible();
+    await source(page, fixture.origin, 'Old download');
+    await start(page, 'Old download');
+    await expect(
+      page.getByRole('button', { name: 'Remove offline copy of Old download' }),
+    ).toBeVisible();
+    await source(page, fixture.origin, 'New download');
+    await start(page, 'New download');
+    await expect(
+      page.getByRole('button', { name: 'Remove offline copy of New download' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Download Old download', exact: true }),
+    ).toBeVisible();
+    await nav(page).getByRole('link', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Clear downloaded audio' }).click();
+    await expect(page.getByText('Offline downloads cleared.')).toBeVisible();
+    await nav(page).getByRole('link', { name: 'Music library' }).click();
+    await expect(
+      page.getByRole('button', { name: 'My local tone.wav', exact: true }),
+    ).toContainText('Available offline');
+    await expect(
+      page.getByText('Available offline', { exact: true }),
+    ).toHaveCount(1);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('applies an actual service worker update without losing a playlist or downloaded audio', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(60_000);
+  const web = await updateFixture();
+  const fixture = await audioFixture({
+    latencyMs: 0,
+    bytesPerSecond: 2 * 1024 * 1024,
+  });
+  try {
+    await page.goto(web.url + '#library');
+    await source(page, fixture.origin, 'Saved tone');
+    await start(page, 'Saved tone');
+    await expect(
+      page.getByText('Available offline', { exact: true }),
+    ).toBeVisible();
+    await nav(page).getByRole('link', { name: 'Playlists' }).click();
+    await page
+      .getByRole('textbox', { name: 'Playlist name', exact: true })
+      .fill('Keep this mix');
+    await page.getByRole('button', { name: 'Create playlist' }).click();
+    await page
+      .getByRole('checkbox', { name: 'Saved tone', exact: true })
+      .check();
+    await expect
+      .poll(() =>
+        page.evaluate(async () => (await navigator.serviceWorker.ready).scope),
+      )
+      .toBe(web.url);
+    await nav(page).getByRole('link', { name: 'Settings' }).click();
+    web.publishUpdate();
+    await page.getByRole('button', { name: 'Check for app updates' }).click();
+    await page.getByRole('button', { name: 'Update app', exact: true }).click();
+    await expect(page.locator('meta[name="fixture-build"]')).toHaveAttribute(
+      'content',
+      'updated',
+    );
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.locator('meta[name="fixture-build"]')).toHaveAttribute(
+      'content',
+      'updated',
+    );
+    await nav(page).getByRole('link', { name: 'Playlists' }).click();
+    await page
+      .getByRole('button', { name: 'Keep this mix', exact: true })
+      .click();
+    await expect(
+      page.getByRole('checkbox', { name: 'Saved tone', exact: true }),
+    ).toBeChecked();
+    await nav(page).getByRole('link', { name: 'Music library' }).click();
+    await expect(
+      page.getByText('Available offline', { exact: true }),
+    ).toBeVisible();
+  } finally {
+    await web.close();
+    await fixture.close();
+  }
+});

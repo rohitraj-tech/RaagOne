@@ -10,6 +10,7 @@ export function TrackList({
   currentId,
   ordered = false,
   actions,
+  offlineIds,
 }: {
   tracks: readonly Track[];
   favorites: readonly string[];
@@ -18,6 +19,7 @@ export function TrackList({
   currentId?: string | null;
   ordered?: boolean;
   actions?: (track: Track, index: number) => ReactNode;
+  offlineIds?: ReadonlySet<string>;
 }) {
   const List = ordered ? 'ol' : 'ul';
   const liked = new Set(favorites);
@@ -49,6 +51,7 @@ export function TrackList({
                 {[track.artist, track.album].filter(Boolean).join(' · ') ||
                   (track.online ? 'Online audio' : 'Local audio')}
               </small>
+              {offlineIds?.has(track.id) && <small>Available offline</small>}
             </span>
           </button>
           <button

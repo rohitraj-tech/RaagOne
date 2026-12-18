@@ -1,50 +1,27 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { Icon } from '../../shared/components/Icon';
-import type { IndexedDbPlaybackStore } from './playback-store';
+import type { OfflineCache } from './offline-cache';
 import type { Track } from '../player/model';
 
 export function OfflinePanel({
-  store,
+  cache,
   tracks,
 }: {
-  store: IndexedDbPlaybackStore;
+  cache: OfflineCache;
   tracks: readonly Track[];
 }) {
-  const [result, setResult] = useState<{
-    tracks: readonly Track[];
-    ready: number | null;
-  }>();
-
-  useEffect(() => {
-    let obsolete = false;
-    let request = 0;
-    function refresh() {
-      const current = ++request;
-      const finish = (ready: number | null) => {
-        if (!obsolete && current === request) setResult({ tracks, ready });
-      };
-      void store.savedFileIds().then(
-        (keys) => {
-          const saved = new Set(keys);
-          finish(tracks.filter(({ id }) => saved.has(id)).length);
-        },
-        () => finish(null),
-      );
-    }
-    refresh();
-    window.addEventListener('focus', refresh);
-    return () => {
-      obsolete = true;
-      window.removeEventListener('focus', refresh);
-    };
-  }, [store, tracks]);
-
+  const savedIds = useSyncExternalStore(
+    cache.subscribe,
+    () => cache.getSnapshot().savedIds,
+  );
+  const available = useSyncExternalStore(
+    cache.subscribe,
+    () => cache.getSnapshot().ready,
+  );
   const ready =
-    tracks.length === 0
-      ? 0
-      : result?.tracks === tracks
-        ? result.ready
-        : undefined;
+    available || !tracks.length
+      ? tracks.filter(({ id }) => savedIds.has(id)).length
+      : null;
   return (
     <section className="utility-card">
       <div className="utility-heading">
@@ -67,11 +44,9 @@ export function OfflinePanel({
       <p>
         {ready === null
           ? 'Device storage could not be checked.'
-          : ready === undefined
-            ? 'Checking device storage…'
-            : ready
-              ? 'Saved audio is available without an internet connection.'
-              : 'Add local audio to listen offline.'}
+          : ready
+            ? 'Saved audio is available without an internet connection.'
+            : 'Add local audio or download an authorized online track.'}
       </p>
       <a className="text-link" href="#library">
         Open library <Icon name="arrow" size={16} />

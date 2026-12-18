@@ -29,6 +29,7 @@ export function OnlineSourceForm({
   const [title, setTitle] = useState('');
   const [variants, setVariants] = useState([newVariant(0)]);
   const [authorized, setAuthorized] = useState(false);
+  const [offlineAllowed, setOfflineAllowed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState(false);
@@ -62,7 +63,7 @@ export function OnlineSourceForm({
       await add({
         id: crypto.randomUUID(),
         title: name,
-        online,
+        online: { ...online, offlineAllowed },
         addedAt: Date.now(),
       });
       setError(false);
@@ -70,6 +71,7 @@ export function OnlineSourceForm({
       setTitle('');
       setVariants([newVariant(0)]);
       setAuthorized(false);
+      setOfflineAllowed(false);
     } catch (issue) {
       setError(true);
       setMessage(
@@ -189,6 +191,14 @@ export function OnlineSourceForm({
           />
           I have permission to play these audio-only files. Each variant is the
           same track.
+        </label>
+        <label className="online-consent">
+          <input
+            type="checkbox"
+            checked={offlineAllowed}
+            onChange={(event) => setOfflineAllowed(event.currentTarget.checked)}
+          />
+          I also have permission to save offline copies of these audio files.
         </label>
         <div>
           <button className="accent-button" type="submit" disabled={saving}>

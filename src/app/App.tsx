@@ -11,6 +11,13 @@ import type { QualityPreset } from '../features/audio-sources/online-source';
 import { DataUsagePanel } from '../features/data-budget/DataUsagePanel';
 import { EmptyTracks, TrackList } from '../features/library/TrackList';
 import { OfflinePanel } from '../features/offline-storage/OfflinePanel';
+import type { OfflineCache } from '../features/offline-storage/offline-cache';
+import {
+  DownloadStatus,
+  OfflineSettingsPanel,
+  OfflineTrackActions,
+} from '../features/offline-storage/OfflineControls';
+import { PwaControls } from '../features/offline-storage/PwaControls';
 import type { IndexedDbPlaybackStore } from '../features/offline-storage/playback-store';
 import type { AudioController } from '../features/player/audio-controller';
 import { PlayerControls } from '../features/player/PlayerControls';
@@ -49,12 +56,14 @@ export function App({
   controller,
   library,
   store,
+  offline,
   initialPreferences,
   setQualityPreset,
 }: {
   controller: AudioController;
   library: LocalAudioLibrary;
   store: IndexedDbPlaybackStore;
+  offline: OfflineCache;
   initialPreferences: Preferences;
   setQualityPreset: (preset: QualityPreset) => void;
 }) {
@@ -68,6 +77,9 @@ export function App({
   const latestPreferences = useRef(initialPreferences);
   const preferenceEdit = useRef(0);
   const [importing, setImporting] = useState(false);
+  const downloading = useSyncExternalStore(offline.subscribe, () =>
+    Boolean(offline.getSnapshot().transfer),
+  );
   const [importError, setImportError] = useState(false);
   const [importNotice, setImportNotice] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
@@ -85,6 +97,12 @@ export function App({
     document.title =
       page.id === 'home' ? 'PulseLite' : `${page.title} · PulseLite`;
   }, [page]);
+
+  useEffect(() => {
+    void offline.refresh();
+    window.addEventListener('focus', offline.refresh);
+    return () => window.removeEventListener('focus', offline.refresh);
+  }, [offline, tracks]);
 
   async function savePreferences(
     change: (previous: Preferences) => Preferences,
@@ -186,7 +204,7 @@ export function App({
         budgetMb={preferences.budgetMb}
         hasOnlineSources={tracks.some((track) => Boolean(track.online))}
       />
-      <OfflinePanel store={store} tracks={tracks} />
+      <OfflinePanel cache={offline} tracks={tracks} />
     </aside>
   );
 
@@ -258,6 +276,11 @@ export function App({
           tabIndex={-1}
           className="main-content"
         >
+          <PwaControls
+            showSettings={page.id === 'settings'}
+            busy={downloading || importing}
+          />
+          <DownloadStatus cache={offline} />
           {importNotice && (
             <p role="status" className="notice">
               {importNotice}
@@ -333,6 +356,7 @@ export function App({
                 <LibraryTracks
                   tracks={tracks}
                   controller={controller}
+                  offline={offline}
                   {...listProps}
                 />
               ) : (
@@ -390,19 +414,22 @@ export function App({
           {page.id === 'now-playing' && <NowPlaying controller={controller} />}
           {page.id === 'settings' && (
             <div className="dashboard">
-              <SettingsView
-                budgetMb={preferences.budgetMb}
-                qualityPreset={preferences.qualityPreset ?? 'auto'}
-                saveQuality={(qualityPreset) =>
-                  savePreferences((previous) => ({
-                    ...previous,
-                    qualityPreset,
-                  }))
-                }
-                save={(budgetMb) =>
-                  savePreferences((previous) => ({ ...previous, budgetMb }))
-                }
-              />
+              <div className="stack">
+                <SettingsView
+                  budgetMb={preferences.budgetMb}
+                  qualityPreset={preferences.qualityPreset ?? 'auto'}
+                  saveQuality={(qualityPreset) =>
+                    savePreferences((previous) => ({
+                      ...previous,
+                      qualityPreset,
+                    }))
+                  }
+                  save={(budgetMb) =>
+                    savePreferences((previous) => ({ ...previous, budgetMb }))
+                  }
+                />
+                <OfflineSettingsPanel cache={offline} />
+              </div>
               {storagePanels}
             </div>
           )}
@@ -423,26 +450,43 @@ type LibraryTrackProps = TrackActions &
   };
 const emptyIds: readonly string[] = [];
 
-function LibraryTracks({ controller, tracks, ...props }: LibraryTrackProps) {
+function LibraryTracks({
+  controller,
+  tracks,
+  offline,
+  ...props
+}: LibraryTrackProps & { offline: OfflineCache }) {
   const order = useSyncExternalStore(
     controller.subscribe,
     () => controller.getSnapshot().order,
   );
   const queued = new Set(order);
+  const saved = useSyncExternalStore(
+    offline.subscribe,
+    () => offline.getSnapshot().savedIds,
+  );
   return (
     <TrackList
       tracks={tracks}
+      offlineIds={saved}
       {...props}
       actions={(track) => (
-        <button
-          type="button"
-          className="icon-button"
-          disabled={queued.has(track.id)}
-          aria-label={`Add ${track.title} to queue`}
-          onClick={() => controller.addToQueue(track.id)}
-        >
-          <Icon name="plus" size={18} />
-        </button>
+        <>
+          <button
+            type="button"
+            className="icon-button"
+            disabled={queued.has(track.id)}
+            aria-label={`Add ${track.title} to queue`}
+            onClick={() => controller.addToQueue(track.id)}
+          >
+            <Icon name="plus" size={18} />
+          </button>
+          <OfflineTrackActions
+            track={track}
+            cache={offline}
+            update={(updated) => controller.updateTrack(updated)}
+          />
+        </>
       )}
     />
   );

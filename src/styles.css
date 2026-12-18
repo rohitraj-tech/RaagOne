@@ -825,3 +825,15 @@ p {
 .online-consent input {
   margin-right: 8px;
 }
+.track-row:has(.offline-track-actions) {
+  flex-wrap: wrap;
+}
+
+.offline-track-actions {
+  flex-basis: 100%;
+  justify-content: flex-start;
+}
+
+[aria-label='App installation and updates'] {
+  margin-bottom: 16px;
+}

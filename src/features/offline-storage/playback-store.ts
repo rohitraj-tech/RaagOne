@@ -1,8 +1,20 @@
 import type { PlaybackSession, PlaybackStorage, Track } from '../player/model';
 import { defaultPreferences, type Preferences } from '../settings/preferences';
+import {
+  defaultOfflineSettings,
+  matchingVariant,
+  maxCacheMiB,
+  maxDownloadBytes,
+  mebibyte,
+  selectEvictions,
+  type OfflineEntry,
+  type OfflineSettings,
+} from './offline-model';
 
-const schemaVersion = 2;
+const schemaVersion = 3;
 const catalogStore = 'tracks';
+const downloadsStore = 'offline-audio';
+const settingsKey = 'offline-settings';
 
 export interface LibraryImport {
   track: Track & { fingerprint: string };
@@ -102,15 +114,206 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
     });
   }
 
-  async savedFileIds(): Promise<string[]> {
-    const keys = await this.request('files', 'readonly', (store) =>
-      store.getAllKeys(),
-    );
-    return keys.filter((key): key is string => typeof key === 'string');
-  }
-
   async saveOnlineTrack(track: Track): Promise<void> {
     await this.request(catalogStore, 'readwrite', (store) => store.add(track));
+  }
+
+  readOfflineSettings(): Promise<OfflineSettings | undefined> {
+    return this.request('session', 'readonly', (store) =>
+      store.get(settingsKey),
+    );
+  }
+
+  offlineSnapshot(): Promise<{
+    savedIds: Set<string>;
+    cachedIds: Set<string>;
+    bytes: number;
+    settings: OfflineSettings;
+  }> {
+    return this.transaction(
+      ['files', downloadsStore, 'session'],
+      'readonly',
+      (tx) => {
+        const locals = tx.objectStore('files').getAllKeys();
+        const cached = tx.objectStore(downloadsStore).getAll() as IDBRequest<
+          OfflineEntry[]
+        >;
+        const settings = tx
+          .objectStore('session')
+          .get(settingsKey) as IDBRequest<OfflineSettings | undefined>;
+        return () => {
+          const entries = cached.result.filter(
+            ({ audio }) => audio instanceof Blob && audio.size > 0,
+          );
+          return {
+            savedIds: new Set([
+              ...locals.result.filter(
+                (key): key is string => typeof key === 'string',
+              ),
+              ...entries.map(({ trackId }) => trackId),
+            ]),
+            cachedIds: new Set(entries.map(({ trackId }) => trackId)),
+            bytes: entries.reduce((total, { audio }) => total + audio.size, 0),
+            settings: settings.result ?? defaultOfflineSettings,
+          };
+        };
+      },
+    );
+  }
+
+  saveOfflineSettings(settings: OfflineSettings): Promise<void> {
+    if (
+      !Number.isInteger(settings.limitMiB) ||
+      settings.limitMiB < 0 ||
+      settings.limitMiB > maxCacheMiB
+    ) {
+      return Promise.reject(new Error('Enter a valid offline cache limit.'));
+    }
+    return this.transaction(['session', downloadsStore], 'readwrite', (tx) => {
+      const offline = tx.objectStore(downloadsStore);
+      const cached = offline.getAll() as IDBRequest<OfflineEntry[]>;
+      cached.onsuccess = () =>
+        this.trimDownloads(
+          offline,
+          cached.result,
+          settings.limitMiB * mebibyte,
+        );
+      tx.objectStore('session').put(settings, settingsKey);
+      return () => {};
+    });
+  }
+
+  setOfflinePermission(id: string, allowed: boolean): Promise<Track> {
+    return this.transaction(
+      [catalogStore, downloadsStore],
+      'readwrite',
+      (tx, abort) => {
+        const catalog = tx.objectStore(catalogStore);
+        const request = catalog.get(id) as IDBRequest<Track | undefined>;
+        let updated: Track;
+        request.onsuccess = () => {
+          const track = request.result;
+          if (
+            !track?.online ||
+            track.online.authorization !== 'user-confirmed'
+          ) {
+            abort(
+              new Error(
+                'This track does not have an authorized online source.',
+              ),
+            );
+            return;
+          }
+          updated = {
+            ...track,
+            online: { ...track.online, offlineAllowed: allowed },
+          };
+          catalog.put(updated);
+          if (!allowed) tx.objectStore(downloadsStore).delete(id);
+        };
+        return () => updated;
+      },
+    );
+  }
+
+  saveDownload(entry: OfflineEntry, signal: AbortSignal): Promise<void> {
+    return this.transaction(
+      ['session', catalogStore, downloadsStore],
+      'readwrite',
+      (tx, abort) => {
+        const offline = tx.objectStore(downloadsStore);
+        const settings = tx
+          .objectStore('session')
+          .get(settingsKey) as IDBRequest<OfflineSettings | undefined>;
+        const track = tx
+          .objectStore(catalogStore)
+          .get(entry.trackId) as IDBRequest<Track | undefined>;
+        const cached = offline.getAll() as IDBRequest<OfflineEntry[]>;
+        cached.onsuccess = () => {
+          try {
+            signal.throwIfAborted();
+            const online = track.result?.online;
+            if (
+              online?.authorization !== 'user-confirmed' ||
+              online.offlineAllowed !== true ||
+              !online.variants.some((variant) =>
+                matchingVariant(entry.variant, variant),
+              )
+            ) {
+              throw new Error(
+                'Permission for this offline copy is no longer available.',
+              );
+            }
+            const capacity =
+              (settings.result ?? defaultOfflineSettings).limitMiB * mebibyte;
+            if (
+              entry.audio.size <= 0 ||
+              entry.audio.size > Math.min(capacity, maxDownloadBytes)
+            ) {
+              throw new Error('This file exceeds the offline cache limit.');
+            }
+            // Commit the complete copy and any evictions together. If quota or
+            // cancellation aborts this transaction, existing copies survive.
+            this.trimDownloads(
+              offline,
+              cached.result.filter(({ trackId }) => trackId !== entry.trackId),
+              capacity - entry.audio.size,
+            );
+            offline.put(entry);
+          } catch (error) {
+            abort(error);
+          }
+        };
+        return () => {};
+      },
+      signal,
+    );
+  }
+
+  readDownload(id: string): Promise<OfflineEntry | undefined> {
+    return this.transaction([downloadsStore], 'readwrite', (tx) => {
+      const store = tx.objectStore(downloadsStore);
+      const request = store.get(id) as IDBRequest<OfflineEntry | undefined>;
+      request.onsuccess = () => {
+        // Updating the eviction timestamp is best effort. The caller can still
+        // read the existing audio if this write fails.
+        if (request.result)
+          store.put({ ...request.result, lastUsedAt: Date.now() });
+      };
+      return () => request.result;
+    }).catch(() =>
+      this.request(downloadsStore, 'readonly', (store) => store.get(id)),
+    );
+  }
+
+  async removeDownload(id?: string): Promise<void> {
+    await this.request(downloadsStore, 'readwrite', (store) =>
+      id === undefined ? store.clear() : store.delete(id),
+    );
+  }
+
+  private trimDownloads(
+    store: IDBObjectStore,
+    entries: OfflineEntry[],
+    remaining: number,
+  ): void {
+    const valid = entries.filter(
+      ({ audio }) => audio instanceof Blob && audio.size > 0,
+    );
+    for (const entry of entries) {
+      if (!(entry.audio instanceof Blob) || entry.audio.size <= 0)
+        store.delete(entry.trackId);
+    }
+    for (const id of selectEvictions(
+      valid.map(({ trackId, audio, lastUsedAt }) => ({
+        trackId,
+        size: audio.size,
+        lastUsedAt,
+      })),
+      remaining,
+    )) {
+      store.delete(id);
+    }
   }
 
   importFiles(
@@ -177,6 +380,10 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
           request.result.createObjectStore('files');
           request.result.createObjectStore('session');
         }
+        request.result.createObjectStore(downloadsStore, {
+          keyPath: 'trackId',
+        });
+        if (oldVersion > 1) return;
         const catalog = request.result.createObjectStore(catalogStore, {
           keyPath: 'id',
         });
@@ -255,19 +462,40 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
       transaction: IDBTransaction,
       abort: (error: unknown) => void,
     ) => () => T,
+    signal?: AbortSignal,
   ): Promise<T> {
     const database = await this.open();
+    signal?.throwIfAborted();
     return new Promise((resolve, reject) => {
       const tx = database.transaction(names, mode);
-      tx.onabort = () =>
+      const cancel = () => abort(signal?.reason);
+      const cleanup = () => signal?.removeEventListener('abort', cancel);
+      tx.onabort = () => {
+        cleanup();
         reject(tx.error ?? new Error('Playback storage transaction aborted.'));
-      const abort = (error: unknown) => {
-        reject(error);
-        tx.abort();
       };
+      const abort = (error: unknown) => {
+        try {
+          tx.abort();
+        } catch (failure) {
+          // A late cancel can race a completed commit. Its completion event
+          // remains authoritative when IndexedDB can no longer roll it back.
+          if (
+            failure instanceof DOMException &&
+            failure.name === 'InvalidStateError'
+          )
+            return;
+        }
+        cleanup();
+        reject(error);
+      };
+      signal?.addEventListener('abort', cancel, { once: true });
       try {
         const result = run(tx, abort);
-        tx.oncomplete = () => resolve(result());
+        tx.oncomplete = () => {
+          cleanup();
+          resolve(result());
+        };
       } catch (error) {
         abort(error);
       }

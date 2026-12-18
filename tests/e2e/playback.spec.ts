@@ -486,7 +486,7 @@ test('migrates a version one library in place and handles a later missing file',
         const open = indexedDB.open('pulselite-playback');
         open.onsuccess = () => {
           const db = open.result;
-          if (db.version !== 2) {
+          if (db.version !== 3) {
             db.close();
             reject(new Error('Wrong schema version'));
             return;

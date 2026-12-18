@@ -21,6 +21,7 @@ export interface AudioVariant {
 export interface OnlineSource {
   authorization: 'user-confirmed';
   variants: readonly AudioVariant[];
+  offlineAllowed?: boolean;
 }
 
 export const presets = {
@@ -34,6 +35,7 @@ type ConnectionHints = {
   saveData?: boolean;
   effectiveType?: string;
   downlink?: number;
+  type?: string;
 };
 
 const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -123,6 +125,15 @@ export function networkHints(network: Navigator): ConnectionHints | undefined {
   return (network as Navigator & { connection?: ConnectionHints }).connection;
 }
 
+export function isMetered(connection?: ConnectionHints): boolean {
+  return Boolean(
+    connection?.saveData ||
+    connection?.type === 'cellular' ||
+    connection?.effectiveType?.endsWith('2g') ||
+    connection?.effectiveType === '3g',
+  );
+}
+
 function mime(type: string): string {
   const base = type.split(';', 1)[0]?.trim().toLowerCase() ?? '';
   return base === 'audio/x-wav'
@@ -130,6 +141,13 @@ function mime(type: string): string {
     : base === 'audio/x-flac'
       ? 'audio/flac'
       : base;
+}
+
+export function matchingAudioResponse(
+  variant: AudioVariant,
+  actual: string,
+): boolean {
+  return mime(actual) === mime(variant.type);
 }
 
 export async function prepareOnlineAudio(
@@ -182,7 +200,7 @@ export async function prepareOnlineAudio(
     if (response.ok) {
       const actual = response.headers.get('content-type') ?? '';
       if (
-        mime(actual) !== mime(variant.type) ||
+        !matchingAudioResponse(variant, actual) ||
         (/;\s*codecs\s*=/i.test(actual) && !options.canPlay(actual))
       )
         throw new SourceLoadError('unsupported');
