@@ -207,6 +207,94 @@ test('offers a lower affordable bitrate and auto-adjusts only after the user per
   }
 });
 
+for (const disconnect of [false, true]) {
+  test(
+    'RC5 prefers a copy saved during budget approval ' +
+      (disconnect ? 'offline' : 'online'),
+    async ({ page, context }) => {
+      const server = await audioFixture({
+        latencyMs: 15,
+        bytesPerSecond: 650000,
+      });
+      try {
+        await page.goto('./#settings');
+        await page.getByLabel('Budget period').selectOption('daily');
+        await settings(page, 0);
+        await page.goto('./#library');
+        await addOnline(page, server.origin, 'New copy', true);
+        const other = await context.newPage();
+        await other.goto('./#library');
+        await other
+          .getByRole('button', { name: 'New copy', exact: true })
+          .click();
+        await expect(warning(other)).toBeVisible();
+        await page
+          .getByRole('button', { name: 'Download New copy', exact: true })
+          .click();
+        await warning(page)
+          .getByRole('button', { name: 'Download anyway' })
+          .click();
+        await expect(
+          other.getByText('Available offline', { exact: true }),
+        ).toBeVisible();
+        if (disconnect) await context.setOffline(true);
+        await warning(other)
+          .getByRole('button', { name: 'Play anyway' })
+          .click();
+        await expect(player(other).getByRole('status')).toHaveText('Playing');
+        expect(server.requests.map((r) => r.method)).toEqual(['HEAD', 'GET']);
+      } finally {
+        await server.close();
+      }
+    },
+  );
+}
+
+for (const period of ['daily', 'monthly']) {
+  test(
+    'RC5 refreshes a missed ' + period + ' budget before a stream',
+    async ({ page, context }) => {
+      const server = await audioFixture({
+        latencyMs: 15,
+        bytesPerSecond: 650000,
+      });
+      try {
+        await page.goto('./#settings');
+        await page.getByLabel('Budget period').selectOption(period);
+        await settings(page, 50);
+        await page.goto('./#library');
+        await addOnline(page, server.origin, 'Allowance');
+        const other = await context.newPage();
+        await other.addInitScript(() =>
+          Object.defineProperty(window, 'BroadcastChannel', {
+            value: undefined,
+          }),
+        );
+        await other.goto('./#library');
+        const item = other.getByRole('button', {
+          name: 'Allowance',
+          exact: true,
+        });
+        await expect(item).toBeVisible();
+        await settings(page, 0);
+        // The monthly case skips focus too. Spending checks must be self-contained.
+        if (period === 'daily')
+          await other.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await item.click();
+        await expect(warning(other)).toContainText('0 MB available');
+        expect(server.requests).toHaveLength(0);
+        await warning(other)
+          .getByRole('button', { name: 'Cancel data request' })
+          .click();
+        await other.goto('./#settings');
+        await expect(other.getByLabel('Budget (MB)')).toHaveValue('0');
+      } finally {
+        await server.close();
+      }
+    },
+  );
+}
+
 test('RC4 checks the catalog again after a stale stream warning is accepted', async ({
   page,
   context,

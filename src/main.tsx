@@ -64,10 +64,20 @@ const controller = new AudioController(audio, {
     if (!track.online) return library.resolve(track, signal);
     const local = await offline.resolve(track, signal);
     if (local) return local;
+    // A background tab can miss both preference and catalog notifications.
+    // Never make a new spending decision from its old queue or form state.
+    const [current, saved] = await Promise.all([
+      storage.readTrack(track.id),
+      storage.readPreferences(),
+    ]);
+    signal.throwIfAborted();
+    if (current?.id !== track.id || !current.online)
+      throw new SourceLoadError('remote-missing');
+    passport.configure(saved ?? defaultPreferences);
     const appOrigin = window.location.origin;
     const source = validateOnlineSource(
-      track.online.variants,
-      track.online.authorization === 'user-confirmed',
+      current.online.variants,
+      current.online.authorization === 'user-confirmed',
       appOrigin,
     );
     const compatible = source.variants.filter(({ type }) =>
@@ -83,15 +93,19 @@ const controller = new AudioController(audio, {
       signal,
     );
     signal.throwIfAborted();
-    // The queue and even an open budget prompt can outlive a catalog
-    // entry. Check before the metadata request and before native playback.
+    // A budget prompt can remain open while another tab finishes saving
+    // the same track. Prefer that verified copy before contacting the host.
+    const newlySaved = await offline.resolve(track, signal);
+    if (newlySaved) return newlySaved;
+
+    // Revalidate the selected variant at each network boundary.
     async function verifySelection() {
-      const current = await storage.readTrack(track.id);
+      const latest = await storage.readTrack(track.id);
       signal.throwIfAborted();
       if (
-        current?.id !== track.id ||
-        current.online?.authorization !== 'user-confirmed' ||
-        !current.online.variants.some((item) => matchingVariant(item, variant))
+        latest?.id !== track.id ||
+        latest.online?.authorization !== 'user-confirmed' ||
+        !latest.online.variants.some((item) => matchingVariant(item, variant))
       )
         throw new SourceLoadError('remote-missing');
     }

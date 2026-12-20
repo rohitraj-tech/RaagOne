@@ -271,11 +271,84 @@ describe('audio controller state machine', () => {
     });
   });
 
-  it('grants one short extension for active progress and still caps retries', async () => {
+  it('allows sustained metadata progress for at most three startup windows', async () => {
     vi.useFakeTimers();
     const { controller, media, resolveSource, state } = setup();
     try {
-      resolveSource.mockResolvedValueOnce({
+      resolveSource.mockResolvedValue({
+        url: 'https://audio.example/slow.wav',
+        bitrateKbps: 64,
+        release() {},
+      });
+      controller.enqueue([
+        {
+          id: 'slow',
+          title: 'Slow',
+          online: { authorization: 'user-confirmed', variants: [] },
+        },
+      ]);
+      controller.play();
+      await settle();
+      media.currentSrc = media.src;
+      await vi.advanceTimersByTimeAsync(11750);
+      for (let i = 0; i < 8; i++) {
+        media.emit('progress');
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(media.play).toHaveBeenCalledTimes(1);
+      }
+      media.emit('progress');
+      await vi.advanceTimersByTimeAsync(250);
+      expect(resolveSource).toHaveBeenCalledTimes(2);
+      expect(media.play).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(12000);
+      expect(state().issue).toBe('network');
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores a delayed retry after the user selects a different track', async () => {
+    const { controller, media, resolveSource, state, source } = setup();
+    const pending = deferred<AudioSource>();
+    resolveSource
+      .mockResolvedValueOnce({
+        url: 'https://audio.example/start',
+        bitrateKbps: 64,
+        release() {},
+      })
+      .mockReturnValueOnce(pending.promise);
+    controller.enqueue([
+      {
+        id: 'remote',
+        title: 'Remote',
+        online: { authorization: 'user-confirmed', variants: [] },
+      },
+      ...tracks,
+    ]);
+    controller.play();
+    await settle();
+    media.ready();
+    media.currentTime = 7;
+    media.error = { code: 2 };
+    media.emit('error');
+    expect(resolveSource).toHaveBeenCalledTimes(2);
+    expect(state().position).toBe(7);
+    controller.select('b');
+    const late = source('late');
+    pending.resolve(late);
+    await settle();
+    expect(late.release).toHaveBeenCalledOnce();
+    expect(state().currentId).toBe('b');
+    expect(media.src).toBe('blob:b');
+    controller.dispose();
+  });
+
+  it('grants one short extension after metadata and still caps retries', async () => {
+    vi.useFakeTimers();
+    const { controller, media, resolveSource, state } = setup();
+    try {
+      resolveSource.mockResolvedValue({
         url: 'https://audio.example/stream.wav',
         bitrateKbps: 64,
         release() {},
@@ -290,6 +363,7 @@ describe('audio controller state machine', () => {
       controller.play();
       await settle();
       media.currentSrc = media.src;
+      media.readyState = 1;
       await vi.advanceTimersByTimeAsync(11_750);
       media.emit('progress');
       await vi.advanceTimersByTimeAsync(3_000);
@@ -320,7 +394,7 @@ describe('audio controller state machine', () => {
       },
     };
     try {
-      resolveSource.mockResolvedValueOnce({
+      resolveSource.mockResolvedValue({
         url: 'https://audio.example/stream.wav',
         bitrateKbps: 64,
         release() {},
@@ -332,7 +406,7 @@ describe('audio controller state machine', () => {
       await settle();
       await vi.advanceTimersByTimeAsync(24_000);
       expect(media.play).toHaveBeenCalledTimes(2);
-      expect(resolveSource).toHaveBeenCalledTimes(1);
+      expect(resolveSource).toHaveBeenCalledTimes(2);
       expect(state()).toMatchObject({ phase: 'error', issue: 'network' });
       expect(media.src).toBe('');
     } finally {

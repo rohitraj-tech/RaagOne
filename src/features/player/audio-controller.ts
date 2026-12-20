@@ -503,6 +503,7 @@ export class AudioController {
     play: boolean,
     position = this.state.handoff.deferred.find(({ id }) => id === track.id)
       ?.position ?? 0,
+    retry = false,
   ): Promise<void> {
     const version = ++this.sourceVersion;
     this.cancelPlay();
@@ -542,7 +543,7 @@ export class AudioController {
       }
 
       this.source = source;
-      this.retriedMedia = false;
+      this.retriedMedia = retry;
       this.update({ bitrateKbps: source.bitrateKbps ?? null });
       this.installSource(source);
       if (this.wantsPlayback) this.startPlayback();
@@ -635,21 +636,32 @@ export class AudioController {
       return;
     const timeout = this.options.bufferTimeoutMs ?? 12_000;
     this.lastMediaProgress = -Infinity;
-    const expire = () => {
-      this.mediaDeadline = undefined;
-      this.recoverMedia();
-    };
-    this.mediaDeadline = setTimeout(() => {
-      // Restarting an active progressive request can fetch overlapping ranges.
-      // Allow one bounded grace period, never extend an offline handoff or retry.
+    const started = performance.now();
+    const checkProgress = () => {
+      const now = performance.now();
+      // Some progressive decoders read a substantial prefix before exposing
+      // metadata. Restarting a healthy download can discard that progress.
+      // Reassess every quarter timeout. Keep the original bound for stalls,
+      // retries and Handoff, and allow just one extension after metadata.
+      const limit =
+        this.audio.readyState < HAVE_METADATA ? 3 * timeout : 1.25 * timeout;
+      const remaining = limit - (now - started);
       if (
         !this.retriedMedia &&
         !this.state.handoff.enabled &&
-        performance.now() - this.lastMediaProgress < Math.min(1000, timeout)
+        remaining > 0 &&
+        now - this.lastMediaProgress < Math.min(1000, timeout)
       ) {
-        this.mediaDeadline = setTimeout(expire, timeout / 4);
-      } else expire();
-    }, timeout);
+        this.mediaDeadline = setTimeout(
+          checkProgress,
+          Math.min(remaining, timeout / 4),
+        );
+        return;
+      }
+      this.mediaDeadline = undefined;
+      this.recoverMedia();
+    };
+    this.mediaDeadline = setTimeout(checkProgress, timeout);
   }
 
   private clearMediaDeadline(): void {
@@ -667,17 +679,16 @@ export class AudioController {
       this.fail('network');
       return;
     }
-    // Restart the same representation once. Preserve a pending seek or the last
-    // playback position when resetting the element cancels its current request.
-    const position = this.readPosition();
-    this.cancelPlay();
-    this.retriedMedia = true;
-    this.pendingSeek = position > 0 ? position : null;
-    this.wantsPlayback = true;
-    this.resetElement();
-    this.installSource(this.source);
-    this.update({ position, seekable: false, duration: null });
-    this.startPlayback();
+    const track = this.state.queue.find(
+      ({ id }) => id === this.state.currentId,
+    );
+    if (!track) {
+      this.fail('missing');
+      return;
+    }
+    // A retry is a new request. Reuse the cancellable load path to check
+    // deletion, offline availability and budget again before any transfer.
+    void this.loadTrack(track, true, this.readPosition(), true);
   }
 
   private skip(direction: 1 | -1, automatic = false): void {

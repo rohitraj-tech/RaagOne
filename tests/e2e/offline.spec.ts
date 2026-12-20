@@ -46,6 +46,70 @@ async function deleteOnline(page: Page, title: string) {
   await expect(remove).toHaveCount(0);
 }
 
+for (const slow of [false, true]) {
+  test(
+    'RC5 revalidates a removed track before a ' +
+      (slow ? 'startup timeout' : 'media error') +
+      ' retry',
+    async ({ page, context }) => {
+      test.setTimeout(50000);
+      const fixture = await audioFixture({
+        latencyMs: 15,
+        bytesPerSecond: slow ? 1000 : 550000,
+        durationSeconds: 180,
+      });
+      try {
+        await page.goto('./#library');
+        await source(page, fixture.origin, 'In flight', false);
+        const other = await context.newPage();
+        await other.addInitScript(() => {
+          Object.defineProperty(window, 'BroadcastChannel', {
+            value: undefined,
+          });
+          window.Audio = new Proxy(window.Audio, {
+            construct(target, args) {
+              const audio: HTMLAudioElement = Reflect.construct(target, args);
+              window.addEventListener(
+                'test-network-error',
+                () => {
+                  Object.defineProperty(audio, 'error', {
+                    value: { code: 2 },
+                    configurable: true,
+                  });
+                  audio.dispatchEvent(new Event('error'));
+                  Reflect.deleteProperty(audio, 'error');
+                },
+                { once: true },
+              );
+              return audio;
+            },
+          });
+        });
+        await other.goto('./#library');
+        await other
+          .getByRole('button', { name: 'In flight', exact: true })
+          .click();
+        const status = other.locator('.player [role=status]');
+        await expect
+          .poll(() => fixture.requests.filter((r) => r.method === 'GET').length)
+          .toBe(1);
+        await expect(status).toHaveText(slow ? 'Buffering' : 'Playing');
+        await deleteOnline(page, 'In flight');
+        if (!slow)
+          await other.evaluate(() =>
+            window.dispatchEvent(new Event('test-network-error')),
+          );
+        await expect(status).toContainText('no longer available', {
+          timeout: slow ? 42000 : 5000,
+        });
+        expect(fixture.requests.map((r) => r.method)).toEqual(['HEAD', 'GET']);
+      } finally {
+        await fixture.close();
+      }
+    },
+  );
+}
+
 test('RC4 removes a deleted queue entry before automatic advance and keeps the current track playing', async ({
   page,
   context,

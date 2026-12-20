@@ -84,6 +84,10 @@ export function App({
     () => controller.getSnapshot().queue,
   );
   const [preferences, setPreferences] = useState(initialPreferences);
+  const budgetSettings = useSyncExternalStore(
+    passport.subscribe,
+    () => passport.getSnapshot().settings,
+  );
   const committedPreferences = useRef(initialPreferences);
   const latestPreferences = useRef(initialPreferences);
   const preferenceEdit = useRef(0);
@@ -132,9 +136,11 @@ export function App({
   }, [controller, offline, tracks]);
 
   useEffect(() => {
-    if (typeof BroadcastChannel === 'undefined') return;
-    const channel = new BroadcastChannel('raagone-preferences');
-    channel.onmessage = async () => {
+    const channel =
+      typeof BroadcastChannel === 'undefined'
+        ? null
+        : new BroadcastChannel('raagone-preferences');
+    async function refreshPreferences() {
       const generation = preferenceEdit.current;
       try {
         const saved = await store.readPreferences();
@@ -145,8 +151,13 @@ export function App({
       } catch {
         controller.reportStorageWarning();
       }
+    }
+    if (channel) channel.onmessage = refreshPreferences;
+    window.addEventListener('focus', refreshPreferences);
+    return () => {
+      channel?.close();
+      window.removeEventListener('focus', refreshPreferences);
     };
-    return () => channel.close();
   }, [controller, store, passport]);
 
   function notifyPreferences() {
@@ -549,16 +560,7 @@ export function App({
             <div className="dashboard">
               <div className="stack">
                 <SettingsView
-                  budgetMb={preferences.budgetMb}
-                  budgetPeriod={preferences.budgetPeriod ?? 'session'}
-                  warningPercent={preferences.warningPercent ?? 100}
-                  listeningMinutes={
-                    preferences.listeningMinutes ?? defaultMinutes
-                  }
-                  allowQualityAdjustment={
-                    preferences.allowQualityAdjustment ?? false
-                  }
-                  qualityPreset={preferences.qualityPreset ?? 'auto'}
+                  {...budgetSettings}
                   saveQuality={(qualityPreset) =>
                     savePreferences((previous) => ({
                       ...previous,
