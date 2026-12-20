@@ -349,6 +349,18 @@ export class AudioController {
   }
 
   updateTrack(track: Track): void {
+    // Revoking an offline copy also retires its already loaded Blob URL.
+    // Do not silently replace it with a network stream.
+    if (
+      track.id === this.state.currentId &&
+      track.online &&
+      !track.online.offlineAllowed &&
+      this.source?.url.startsWith('blob:') &&
+      this.state.queue.some(
+        (item) => item.id === track.id && item.online?.offlineAllowed,
+      )
+    )
+      void this.loadTrack(track, false, this.readPosition());
     this.update({
       queue: this.state.queue.map((item) =>
         item.id === track.id ? { ...item, ...track } : item,

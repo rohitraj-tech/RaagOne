@@ -255,6 +255,7 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
   }
 
   offlineSnapshot(): Promise<{
+    catalog: Map<string, Track>;
     savedIds: Set<string>;
     cachedIds: Set<string>;
     estimatedDurations: Map<string, number>;
@@ -287,6 +288,7 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
             ),
           );
           return {
+            catalog,
             savedIds: new Set([
               ...locals.result.filter(
                 (key): key is string => typeof key === 'string',

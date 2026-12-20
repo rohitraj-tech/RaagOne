@@ -109,10 +109,27 @@ export function App({
   }, [page]);
 
   useEffect(() => {
-    void offline.refresh();
-    window.addEventListener('focus', offline.refresh);
-    return () => window.removeEventListener('focus', offline.refresh);
-  }, [offline, tracks]);
+    async function refresh() {
+      const catalog = await offline.refresh();
+      // A later queue change schedules its own refresh. Never drop temporary
+      // local files, which intentionally have no durable catalog record.
+      if (!catalog || controller.getSnapshot().queue !== tracks) return;
+      for (const track of tracks) {
+        if (!track.online) continue;
+        const current = catalog.get(track.id);
+        if (!current) controller.forgetTrack(track.id);
+        else if (current.online?.offlineAllowed !== track.online.offlineAllowed)
+          controller.updateTrack(current);
+      }
+    }
+    void refresh();
+    const disconnect = offline.watchLibrary(refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      disconnect?.();
+      window.removeEventListener('focus', refresh);
+    };
+  }, [controller, offline, tracks]);
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;

@@ -168,6 +168,7 @@ export async function prepareOnlineAudio(
     connection: ConnectionHints | undefined;
     signal: AbortSignal;
     appOrigin: string;
+    beforeRequest?: () => Promise<void>;
     fetcher?: typeof fetch;
     timeoutMs?: number;
   },
@@ -188,6 +189,12 @@ export async function prepareOnlineAudio(
   const request = options.fetcher ?? fetch;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     options.signal.throwIfAborted();
+    // Authorization can change between attempts. A refusal must not be
+    // treated as a transient network error and retried.
+    if (options.beforeRequest) {
+      await options.beforeRequest();
+      options.signal.throwIfAborted();
+    }
     let response: Response;
     try {
       response = await request(variant.url, {

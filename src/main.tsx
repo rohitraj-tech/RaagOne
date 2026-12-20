@@ -10,6 +10,7 @@ import {
 import { DataPassport } from './features/data-budget/data-passport';
 import { IndexedDbPlaybackStore } from './features/offline-storage/playback-store';
 import { OfflineCache } from './features/offline-storage/offline-cache';
+import { matchingVariant } from './features/offline-storage/offline-model';
 import { AudioController } from './features/player/audio-controller';
 import type { Track } from './features/player/model';
 import { SourceLoadError } from './features/player/model';
@@ -82,7 +83,18 @@ const controller = new AudioController(audio, {
       signal,
     );
     signal.throwIfAborted();
-    passport.markNetwork();
+    // The queue and even an open budget prompt can outlive a catalog
+    // entry. Check before the metadata request and before native playback.
+    async function verifySelection() {
+      const current = await storage.readTrack(track.id);
+      signal.throwIfAborted();
+      if (
+        current?.id !== track.id ||
+        current.online?.authorization !== 'user-confirmed' ||
+        !current.online.variants.some((item) => matchingVariant(item, variant))
+      )
+        throw new SourceLoadError('remote-missing');
+    }
     const playable = await prepareOnlineAudio(
       { ...source, variants: [variant] },
       {
@@ -91,8 +103,13 @@ const controller = new AudioController(audio, {
         canPlay,
         signal,
         appOrigin,
+        beforeRequest: async () => {
+          await verifySelection();
+          passport.markNetwork();
+        },
       },
     );
+    await verifySelection();
     return { ...playable, budgetOverride: override };
   },
 });

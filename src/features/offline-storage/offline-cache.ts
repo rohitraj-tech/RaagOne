@@ -9,7 +9,6 @@ import type { DataPassport } from '../data-budget/data-passport';
 import { SourceLoadError, type AudioSource, type Track } from '../player/model';
 import { downloadAudio } from './download-audio';
 import {
-  authorizedCopy,
   matchingVariant,
   defaultOfflineSettings,
   maxDownloadBytes,
@@ -54,12 +53,13 @@ export class OfflineCache {
     return () => this.listeners.delete(listener);
   };
 
-  refresh = async (): Promise<void> => {
+  refresh = async () => {
     const version = ++this.refreshVersion;
     try {
-      const snapshot = await this.store.offlineSnapshot();
-      if (version === this.refreshVersion)
-        this.update({ ...snapshot, ready: true });
+      const { catalog, ...snapshot } = await this.store.offlineSnapshot();
+      if (version !== this.refreshVersion) return;
+      this.update({ ...snapshot, ready: true });
+      return catalog;
     } catch {
       if (version === this.refreshVersion)
         this.update({
@@ -70,9 +70,26 @@ export class OfflineCache {
     }
   };
 
+  // A notification is just a hint. Read the catalog and availability from
+  // the same transaction, even if multiple messages arrive out of order.
+  watchLibrary(refresh: () => void) {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('raagone-library');
+    channel.onmessage = refresh;
+    return () => channel.close();
+  }
+
+  private libraryChanged() {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('raagone-library');
+    channel.postMessage('changed');
+    channel.close();
+  }
+
   // No URLs or titles cross the channel. The catalog is authoritative even
   // when a suspended tab misses a notification.
   revoke(id: string) {
+    this.libraryChanged();
     if (typeof BroadcastChannel === 'undefined') return;
     const channel = new BroadcastChannel('raagone-downloads');
     channel.postMessage({ id, revoked: true });
@@ -120,7 +137,7 @@ export class OfflineCache {
             this.update({ notice: 'Already saved for offline playback.' });
             return;
           }
-          await this.transfer(track, operation, transfer);
+          await this.withBudget(track, operation, transfer);
         },
       );
     } catch (error) {
@@ -139,6 +156,43 @@ export class OfflineCache {
       this.active = undefined;
       this.update({ transfer: null });
     }
+  }
+
+  private async withBudget(
+    track: Track,
+    operation: AbortController,
+    transfer: Transfer,
+  ) {
+    const preferences = await this.store.readPreferences();
+    operation.signal.throwIfAborted();
+    if (preferences) this.passport.configure(preferences);
+    if (this.passport.getSnapshot().settings.budgetPeriod === 'session') {
+      await this.transfer(track, operation, transfer);
+      return;
+    }
+
+    // Different tracks can individually fit but jointly exceed the
+    // allowance. Keep ownership through settlement, including partial
+    // transfers. The browser releases the lock if its owner exits.
+    this.update({ notice: 'Waiting for the shared download budget…' });
+    await navigator.locks.request(
+      'raagone-budget-' +
+        (this.store.usingEarlierLibrary ? 'earlier' : 'current'),
+      { signal: operation.signal },
+      async () => {
+        this.update({ notice: '' });
+        const latest = await this.store.readPreferences();
+        operation.signal.throwIfAborted();
+        if (latest) this.passport.configure(latest);
+        try {
+          await this.transfer(track, operation, transfer);
+        } finally {
+          // An awaited ledger transaction also waits for any earlier
+          // progress writes on the same IndexedDB store.
+          await this.passport.refreshUsage();
+        }
+      },
+    );
   }
 
   private async transfer(
@@ -221,6 +275,7 @@ export class OfflineCache {
       { trackId: track.id, audio, variant, lastUsedAt: Date.now() },
       operation.signal,
     );
+    this.libraryChanged();
     this.update({ notice: 'Saved for offline playback.' });
   }
 
@@ -259,6 +314,7 @@ export class OfflineCache {
     if (id === undefined || id === this.state.transfer?.id) this.cancel();
     try {
       await this.store.removeDownload(id);
+      this.libraryChanged();
       this.update({
         notice: id ? 'Offline copy removed.' : 'Offline downloads cleared.',
         error: false,
@@ -280,6 +336,7 @@ export class OfflineCache {
     try {
       const track = await this.store.setOfflinePermission(id, allowed);
       if (!allowed) this.revoke(id);
+      else this.libraryChanged();
       await this.refresh();
       return track;
     } catch {
@@ -295,21 +352,12 @@ export class OfflineCache {
     track: Track,
     signal: AbortSignal,
   ): Promise<AudioSource | null> {
-    if (
-      track.online?.offlineAllowed !== true ||
-      track.online.authorization !== 'user-confirmed'
-    )
-      return null;
-    const entry = await this.store
-      .readDownload(track.id)
-      .catch(() => undefined);
+    // readDownload validates both permissions and the variant against
+    // the current catalog in the same transaction as the Blob. The queue
+    // can predate permission changes made in another tab.
+    const entry = await this.store.readDownload(track.id);
     signal.throwIfAborted();
-    if (
-      !entry ||
-      !authorizedCopy(track, entry, window.location.origin) ||
-      !this.canPlay(entry.variant.type)
-    )
-      return null;
+    if (!entry || !this.canPlay(entry.variant.type)) return null;
     const url = URL.createObjectURL(entry.audio);
     return { url, release: () => URL.revokeObjectURL(url) };
   }

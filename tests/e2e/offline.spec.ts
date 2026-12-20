@@ -36,10 +36,157 @@ async function start(page: Page, title: string) {
     .click();
 }
 
+async function deleteOnline(page: Page, title: string) {
+  const remove = page.getByRole('button', {
+    name: 'Remove ' + title + ' from library',
+    exact: true,
+  });
+  page.once('dialog', (dialog) => dialog.accept());
+  await remove.click();
+  await expect(remove).toHaveCount(0);
+}
+
+test('RC4 removes a deleted queue entry before automatic advance and keeps the current track playing', async ({
+  page,
+  context,
+}) => {
+  const fixture = await audioFixture({ latencyMs: 0, bytesPerSecond: 500000 });
+  try {
+    await page.goto('./#library');
+    await page.getByLabel('Add audio files').setInputFiles({
+      name: 'Start.wav',
+      mimeType: 'audio/wav',
+      buffer: wav(8000, 8, 6),
+    });
+    await expect(
+      page.getByRole('button', { name: 'Start.wav', exact: true }),
+    ).toBeVisible();
+    await source(page, fixture.origin, 'Removed next');
+    const other = await context.newPage();
+    await other.goto('./#library');
+    const next = other.getByRole('button', {
+      name: 'Removed next',
+      exact: true,
+    });
+    await expect(next).toBeVisible();
+    await other.getByRole('button', { name: 'Start.wav', exact: true }).click();
+    const status = other.locator('.player [role=status]');
+    await expect(status).toHaveText('Playing');
+    await deleteOnline(page, 'Removed next');
+    await expect(next).toHaveCount(0);
+    await expect(status).toHaveText('Playing');
+    await expect(status).toHaveText('Queue finished', { timeout: 10000 });
+    expect(fixture.requests).toHaveLength(0);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('RC4 blocks manual playback when a tab missed deletion', async ({
+  page,
+  context,
+}) => {
+  const fixture = await audioFixture({ latencyMs: 0, bytesPerSecond: 500000 });
+  try {
+    await page.goto('./#library');
+    await source(page, fixture.origin, 'Deleted');
+    const other = await context.newPage();
+    await other.addInitScript(() =>
+      Object.defineProperty(window, 'BroadcastChannel', { value: undefined }),
+    );
+    await other.goto('./#library');
+    const item = other.getByRole('button', { name: 'Deleted', exact: true });
+    await expect(item).toBeVisible();
+    await deleteOnline(page, 'Deleted');
+    await item.click();
+    await expect(other.locator('.player [role=status]')).toContainText(
+      'no longer available',
+    );
+    expect(fixture.requests).toHaveLength(0);
+  } finally {
+    await fixture.close();
+  }
+});
+
+for (const disconnected of [false, true]) {
+  test(
+    'RC4 prefers a copy authorized and saved in another tab ' +
+      (disconnected ? 'during offline handoff' : 'while online'),
+    async ({ page, context }) => {
+      const fixture = await audioFixture({
+        latencyMs: 0,
+        bytesPerSecond: 500000,
+      });
+      try {
+        await useUnmeteredConnection(page);
+        await page.goto('./#library');
+        await source(page, fixture.origin, 'Shared copy', false);
+        const other = await context.newPage();
+        if (!disconnected)
+          await other.addInitScript(() =>
+            Object.defineProperty(window, 'BroadcastChannel', {
+              value: undefined,
+            }),
+          );
+        await other.goto('./#library');
+        const permission = (p: Page) =>
+          p.getByLabel('Permission to save Shared copy offline');
+        await expect(permission(other)).toBeVisible();
+        await expect(permission(other)).not.toBeChecked();
+        await permission(page).click();
+        await start(page, 'Shared copy');
+        await expect(
+          page.getByRole('button', {
+            name: 'Remove offline copy of Shared copy',
+          }),
+        ).toBeVisible();
+        if (disconnected) {
+          await other.evaluate(() => window.dispatchEvent(new Event('focus')));
+          await expect(
+            other.getByText('Available offline', { exact: true }),
+          ).toBeVisible();
+          await expect(permission(other)).toBeChecked();
+          await nav(other)
+            .getByRole('link', { name: 'Travel', exact: true })
+            .click();
+          await other.getByRole('button', { name: 'Enable handoff' }).click();
+          await context.setOffline(true);
+        }
+        await other.locator('.play-button').click();
+        await expect(other.locator('.player [role=status]')).toHaveText(
+          'Playing',
+        );
+        if (disconnected) {
+          await permission(page).click();
+          await expect(permission(page)).not.toBeChecked();
+          await expect(other.locator('.player [role=status]')).toHaveText(
+            'Paused',
+          );
+          await nav(other)
+            .getByRole('link', { name: 'Music library', exact: true })
+            .click();
+          await expect(permission(other)).not.toBeChecked();
+          await expect(
+            other.getByText('Available offline', { exact: true }),
+          ).toHaveCount(0);
+        }
+        expect(fixture.requests.map((r) => r.method)).toEqual(['HEAD', 'GET']);
+      } finally {
+        await fixture.close();
+      }
+    },
+  );
+}
+
 test('a second tab reuses a completed copy without repeating the body', async ({
   page,
   context,
 }) => {
+  // Force both tabs to miss the new cache notification. The second click
+  // must still find the completed copy under the per-track lock.
+  await context.addInitScript(() =>
+    Object.defineProperty(window, 'BroadcastChannel', { value: undefined }),
+  );
   const fixture = await audioFixture({ latencyMs: 60, bytesPerSecond: 200000 });
   try {
     await useUnmeteredConnection(page);
@@ -105,6 +252,9 @@ test('a stale tab cannot start a download after another tab revokes permission',
   context,
 }) => {
   await useUnmeteredConnection(page);
+  await page.addInitScript(() =>
+    Object.defineProperty(window, 'BroadcastChannel', { value: undefined }),
+  );
   const fixture = await audioFixture({ latencyMs: 0, bytesPerSecond: 65536 });
   try {
     await page.goto('./#library');

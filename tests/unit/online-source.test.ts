@@ -147,6 +147,24 @@ describe('online source authorization and selection', () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
+  it('checks permission again before retrying a transient response', async () => {
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(null, { status: 503 }));
+    const beforeRequest = vi
+      .fn<() => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('Track removed'));
+    await expect(
+      prepareOnlineAudio(validateOnlineSource(variants, true, appOrigin), {
+        ...options(request),
+        beforeRequest,
+      }),
+    ).rejects.toThrow('Track removed');
+    expect(beforeRequest).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects non-audio responses without retry and aborts an obsolete check', async () => {
     const source = validateOnlineSource(variants, true, appOrigin);
     const wrong = vi

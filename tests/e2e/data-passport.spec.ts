@@ -207,6 +207,167 @@ test('offers a lower affordable bitrate and auto-adjusts only after the user per
   }
 });
 
+test('RC4 checks the catalog again after a stale stream warning is accepted', async ({
+  page,
+  context,
+}) => {
+  const server = await audioFixture({ latencyMs: 0, bytesPerSecond: 500000 });
+  try {
+    await page.goto('./#settings');
+    await settings(page, 0);
+    await page.goto('./#library');
+    await addOnline(page, server.origin, 'Gone', true);
+    const other = await context.newPage();
+    await other.addInitScript(() =>
+      Object.defineProperty(window, 'BroadcastChannel', { value: undefined }),
+    );
+    await other.goto('./#library');
+    await other.getByRole('button', { name: 'Gone', exact: true }).click();
+    await expect(warning(other)).toBeVisible();
+    page.once('dialog', (dialog) => dialog.accept());
+    const remove = page.getByRole('button', {
+      name: 'Remove Gone from library',
+    });
+    await remove.click();
+    await expect(remove).toHaveCount(0);
+    await warning(other).getByRole('button', { name: 'Play anyway' }).click();
+    await expect(player(other).getByRole('status')).toContainText(
+      'no longer available',
+    );
+    expect(server.requests).toHaveLength(0);
+  } finally {
+    await server.close();
+  }
+});
+
+test('RC4 asks before a second download would exceed a shared daily budget', async ({
+  page,
+  context,
+}) => {
+  const options = {
+    latencyMs: 15,
+    bytesPerSecond: 200000,
+    durationSeconds: 75,
+  };
+  const first = await audioFixture(options),
+    second = await audioFixture(options);
+  try {
+    await page.goto('./#settings');
+    await page.getByLabel('Budget period').selectOption('daily');
+    await settings(page, 1);
+    await page.goto('./#library');
+    await addOnline(page, first.origin, 'First', true);
+    await addOnline(page, second.origin, 'Second', true);
+    const other = await context.newPage();
+    await useUnmeteredConnection(other);
+    await other.goto('./#library');
+    const download = other.getByRole('button', {
+      name: 'Download Second',
+      exact: true,
+    });
+    await expect(download).toBeEnabled();
+    await page
+      .getByRole('button', { name: 'Download First', exact: true })
+      .click();
+    await expect(
+      page.getByRole('progressbar', { name: 'Downloading First' }),
+    ).toBeVisible();
+    await download.click();
+    await expect(
+      page.getByRole('button', { name: 'Remove offline copy of First' }),
+    ).toBeVisible({ timeout: 12000 });
+    await expect(warning(other)).toContainText('estimated budget');
+    expect(second.requests.map((r) => r.method)).toEqual(['HEAD']);
+    await warning(other)
+      .getByRole('button', { name: 'Download anyway' })
+      .click();
+    await expect(
+      other.getByRole('button', { name: 'Remove offline copy of Second' }),
+    ).toBeVisible({ timeout: 12000 });
+    expect(second.requests.map((r) => r.method)).toEqual(['HEAD', 'GET']);
+    await other.goto('./#settings');
+    await other.reload();
+    await expect(
+      other.getByText('Measured download payload').locator('..'),
+    ).toContainText('1.2 MB');
+  } finally {
+    await Promise.all([first.close(), second.close()]);
+  }
+});
+
+test('RC4 cancels a monthly budget wait and rechecks the threshold after owner exit', async ({
+  page,
+  context,
+}) => {
+  const fixture = await audioFixture({ latencyMs: 15, bytesPerSecond: 500000 });
+  try {
+    await page.goto('./#settings');
+    await page.getByLabel('Budget period').selectOption('monthly');
+    await page.getByLabel('Warn at').fill('30');
+    await settings(page, 1);
+    await page.goto('./#library');
+    await addOnline(page, fixture.origin, 'Owner', true);
+    await addOnline(page, fixture.origin, 'Waiting', true);
+    const other = await context.newPage();
+    await useUnmeteredConnection(other);
+    await other.goto('./#library');
+    await page
+      .getByRole('button', { name: 'Download Owner', exact: true })
+      .click();
+    await expect(warning(page)).toContainText('warning threshold');
+    const request = other.getByRole('button', {
+      name: 'Download Waiting',
+      exact: true,
+    });
+    const queued = other.getByText('Waiting for the shared download budget', {
+      exact: false,
+    });
+    await request.click();
+    await expect(queued).toBeVisible();
+    await other.getByRole('button', { name: 'Cancel download' }).click();
+    await expect(request).toBeEnabled();
+    expect(fixture.requests.map((r) => r.method)).toEqual(['HEAD']);
+    await request.click();
+    await expect(queued).toBeVisible();
+    await page.close();
+    await expect(warning(other)).toContainText('warning threshold');
+    await warning(other)
+      .getByRole('button', { name: 'Cancel data request' })
+      .click();
+    await expect(request).toBeEnabled();
+    expect(fixture.requests.map((r) => r.method)).toEqual(['HEAD', 'HEAD']);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('RC4 dismisses the pending playback prompt when another tab deletes its track', async ({
+  page,
+  context,
+}) => {
+  const server = await audioFixture({ latencyMs: 10, bytesPerSecond: 500000 });
+  try {
+    await page.goto('./#settings');
+    await settings(page, 0);
+    await page.goto('./#library');
+    await addOnline(page, server.origin, 'Pending', true);
+    const other = await context.newPage();
+    await other.goto('./#library');
+    const item = other.getByRole('button', { name: 'Pending', exact: true });
+    await item.click();
+    await expect(warning(other)).toBeVisible();
+    page.once('dialog', (dialog) => dialog.accept());
+    await page
+      .getByRole('button', { name: 'Remove Pending from library' })
+      .click();
+    await expect(item).toHaveCount(0);
+    await expect(warning(other)).toHaveCount(0);
+    expect(server.requests).toHaveLength(0);
+  } finally {
+    await server.close();
+  }
+});
+
 test('an unknown HEAD size requires consent and a complete sized body', async ({
   page,
 }) => {
