@@ -6,6 +6,8 @@ Set **Warn at** from 1 to 100 percent of the budget. The default is 100 percent.
 
 ## Planning and playback
 
+Before starting a stream or automatically retrying, the player reads saved preferences even if a tab missed a change notification. Returning to the tab also refreshes settings. If a different tab finishes an authorized download while a warning is open, accepting the warning checks for that copy again before opening a network request.
+
 Data Passport estimates online audio as bitrate in kbps × seconds × 125. It subtracts estimated streaming payload and measured download payload from the configured budget. It also subtracts a pending download reservation when deciding what fits. Both local and authorized saved playback reduce the remaining listening goal without adding any audio bytes.
 
 The panel shows estimated consumption, remaining listening time and affordable variants for the current or next online-only track. The forecast assumes the remaining goal will be streamed at the displayed bitrate, so it can overestimate a mixed queue when later tracks are local or saved. After the goal is reached, further online starts are assessed against the next minute. Online play uses a saved copy first when one is available. The **Play offline-ready tracks** option lets users play only the saved tracks while keeping their relative queue order.

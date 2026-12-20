@@ -6,6 +6,13 @@ Release tags use `vMAJOR.MINOR.PATCH`. Candidates add `-rc.N`. Versions follow [
 
 No changes recorded.
 
+## 0.1.0-rc.5 — 2026-12-20
+
+- Prefer an authorized copy saved while the playback budget prompt was open.
+- Read current budget and quality settings from the library before streaming, including in tabs that missed a notification.
+- Recheck the catalog, cached copy and budget before a playback retry. Retain the pending seek position and cancel obsolete attempts.
+- Allow slow, progressing transfers more time to supply metadata without restarting the request.
+
 ## 0.1.0-rc.4 — 2026-12-20
 
 - Recheck the catalog before remote playback so a deleted item cannot start from an outdated queue or a pending budget warning.
