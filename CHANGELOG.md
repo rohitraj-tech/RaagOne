@@ -6,6 +6,12 @@ Release tags use `vMAJOR.MINOR.PATCH`. Candidates add `-rc.N`. Versions follow [
 
 No changes recorded.
 
+## 0.1.0-rc.3 — 2026-12-20
+
+- Restored access to both library names and made confirmed reset cover both. Excluded RC1 and RC2 as recovery targets.
+- Added per-track deletion, cross-tab download ownership, permission rechecks and explicit review when a host omits the preflight size.
+- Added optional daily and monthly budgets shared across tabs in the same library and a configurable warning percentage. The default remains per tab.
+
 ## 0.1.0-rc.2 — 2026-12-18
 
 - Renamed the application, package, configuration, documentation and screenshots to RaagOne.

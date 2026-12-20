@@ -15,7 +15,7 @@ The current development branch is the review target. There is no published suppo
 - Choose a personal browser profile. Anyone with that profile, or script access to this origin, may access the library. RaagOne provides no account separation or application-level encryption.
 - Use only music you own or have permission to play. Offline downloads require separate permission. Use direct, trusted HTTPS audio links without access tokens, including in the path. Remote hosts see network requests.
 - Playlist JSON contains names, tags and file fingerprints. A title can be a filename. Inspect the export before sharing.
-- **Settings → Clear downloaded audio** removes downloaded copies. **Settings → Reset local data** asks for confirmation and deletes RaagOne's database and active tab usage ledger. Close other RaagOne tabs, including older versions. Original files, exports, browser-managed caches and the installed app shell remain. Reset cannot guarantee forensic erasure.
+- **Settings → Clear downloaded audio** removes downloaded copies. **Settings → Reset local data** asks for confirmation and targets both current and earlier RaagOne databases and clears usage in connected tabs. If deletion fails or is blocked, treat the reset as incomplete. Close other RaagOne tabs, including older versions. Original files, exports, browser-managed caches and the installed app shell remain. Reset cannot guarantee forensic erasure.
 
 ## Verify changes
 

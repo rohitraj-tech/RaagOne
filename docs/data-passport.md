@@ -1,6 +1,8 @@
 # Data Passport
 
-In **Settings**, set the available budget in decimal MB, the listening goal in minutes, and the preferred online quality. Zero MB is valid. Automatic bitrate reduction is off by default. The settings are stored in IndexedDB. The usage ledger belongs to the browser tab session and survives a reload when session storage is available. Changing the budget updates the allowance while preserving usage already recorded in that session.
+In **Settings**, set the available budget in decimal MB, the listening goal in minutes, and the preferred online quality. Zero MB is valid. Automatic bitrate reduction is off by default. The settings are stored in IndexedDB. The default period is this tab session and survives reload when session storage is available. Daily and monthly periods use local calendar time and share usage across tabs in the same library. The panel shows the next reset. Changing the clock or time zone may select a different period. Returning to an earlier period restores its stored total. Switching to a new period does not erase previous records. Reset local data removes stored totals.
+
+Set **Warn at** from 1 to 100 percent of the budget. The default is 100 percent. This threshold controls prompts and automatic quality adjustment. Remaining budget still shows the full allowance. A download whose host omits a HEAD length always requires a decision. Saving still requires a complete GET with a verified length. Changing the budget updates the allowance while preserving usage already recorded in that session.
 
 ## Planning and playback
 
@@ -13,5 +15,6 @@ If an online variant exceeds the estimate, Data Passport checks for a lower comp
 ## Measurements
 
 - **Estimated streaming** uses declared bitrate and observed playback progress. Seeking does not charge the skipped time. Browser read-ahead, retries, and other network overhead can differ from the estimate.
-- **Measured download payload** counts audio bytes the app reads, including bytes read before cancellation or a failed download. A download that might exceed the budget checks for a reported file size before opening a body and asks for an override when needed.
+- **Measured download payload** counts audio bytes the app reads, including bytes read before cancellation or a failed download. Every download checks for a reported file size before opening a body and asks for an override when needed.
+- **Shared usage** adds increments inside IndexedDB transactions. Concurrent playback, pending writes, abrupt tab closure and browser read-ahead can move actual usage beyond the estimate. Calendar totals are shared, while in-flight reservations apply to the initiating tab.
 - **Network transfer total** is marked unknown when online requests occur. Cross-origin timing can withhold transfer sizes, and payload bytes do not include all network traffic. Data Passport is a listening planner with estimated guardrails. Carrier usage can differ. [Resource Timing transfer size](https://developer.mozilla.org/en-US/docs/Web/API/PerformanceResourceTiming/transferSize)
