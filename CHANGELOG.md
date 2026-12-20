@@ -6,6 +6,12 @@ Release tags use `vMAJOR.MINOR.PATCH`. Candidates add `-rc.N`. Versions follow [
 
 No changes recorded.
 
+## 0.1.0-rc.4 — 2026-12-20
+
+- Recheck the catalog before remote playback so a deleted item cannot start from an outdated queue or a pending budget warning.
+- Prefer newly saved copies across tabs and retire a loaded copy when its offline permission is revoked.
+- Coordinate daily and monthly downloads within each library. Waiting requests can be cancelled and must pass a fresh budget check.
+
 ## 0.1.0-rc.3 — 2026-12-20
 
 - Restored access to both library names and made confirmed reset cover both. Excluded RC1 and RC2 as recovery targets.

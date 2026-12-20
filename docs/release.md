@@ -1,6 +1,6 @@
 # GitHub Pages release and rollback
 
-RaagOne is a noncommercial static demo. The current candidate is `v0.1.0-rc.3`. A local annotated tag identifies a candidate. Publishing the branch and tag, deploying Pages and announcing a GitHub Release are separate decisions. Obtain explicit approval before pushing and again before deploying.
+RaagOne is a noncommercial static demo. The current candidate is `v0.1.0-rc.4`. A local annotated tag identifies a candidate. Publishing the branch and tag, deploying Pages and announcing a GitHub Release are separate decisions. Obtain explicit approval before pushing and again before deploying.
 
 ## Repository setup
 
@@ -11,7 +11,7 @@ RaagOne is a noncommercial static demo. The current candidate is `v0.1.0-rc.3`. 
 
 ## Version and build
 
-- For the next candidate, update the version with `npm version 0.1.0-rc.4 --no-git-tag-version --ignore-scripts` or the appropriate new version. Review both package files and the rendered application-version meta tag. Refresh notices on dependency changes. Update the changelog and README. Never move an existing release tag.
+- For the next candidate, update the version with `npm version 0.1.0-rc.5 --no-git-tag-version --ignore-scripts` or the appropriate new version. Review both package files and the rendered application-version meta tag. Refresh notices on dependency changes. Update the changelog and README. Never move an existing release tag.
 - Follow [the setup and verification guide](../README.md#verification). To reproduce a project build in PowerShell, set the repository slug for all commands below. Replace the example with the intended exact repository name.
 
 ```powershell
@@ -30,13 +30,13 @@ To refresh the README images, build locally, set `RAAGONE_SCREENSHOTS=1` and run
 
 ## Approval and deployment
 
-1. Check the reviewed commit, changelog, security reports and local test outcomes. Confirm a clean tree with `git status --short`. For a new version, create an annotated tag only after verification. Inspect the tag using `git show --no-patch v0.1.0-rc.3` for this candidate.
+1. Check the reviewed commit, changelog, security reports and local test outcomes. Confirm a clean tree with `git status --short`. For a new version, create an annotated tag only after verification. Inspect the tag using `git show --no-patch v0.1.0-rc.4` for this candidate.
 2. **Push approval** must identify the destination, branch, tag and commit. Check the remote first. Publish only the approved refs, without force or a blanket push of other tags. A main or tag push runs verification only.
 3. Confirm successful checks and the exact remote tag target. Record the current live tag, commit, site URL and rollback candidate. For a first publication there may be no known-good version.
 4. **Deployment approval** must identify the reviewed tag and Pages URL. Only then dispatch the CI workflow at that tag. The workflow must already exist on the default branch. Run the following command from a checkout linked to the approved repository.
 
 ```sh
-gh workflow run ci.yml --ref v0.1.0-rc.3 -f confirm_tag=v0.1.0-rc.3
+gh workflow run ci.yml --ref v0.1.0-rc.4 -f confirm_tag=v0.1.0-rc.4
 ```
 
 5. The manual run repeats checks, uploads the verified directory as a one-day Pages artifact and waits for configured environment protections. Only the deployment job has Pages write and OIDC permissions. It runs the pinned deploy action without checking out or executing repository code.
@@ -45,7 +45,9 @@ gh workflow run ci.yml --ref v0.1.0-rc.3 -f confirm_tag=v0.1.0-rc.3
 
 ## Rollback
 
-**RC3 recovery rule.** Exclude RC1 and RC2 as rollback targets. RC1 cannot see the current library. RC2 can hide that library after an older installation creates its own database, and its reset can reveal the hidden data. See the [RC2 reproduction](release-audit-rc2.md). If no compatible build has been verified, ship a reviewed forward fix or obtain approval to unpublish. Do not force a downgrade or clear site storage to recover playback.
+**RC4 recovery rule.** Exclude RC1, RC2 and RC3 as rollback targets. RC3 has [cross-tab playback and budget defects](independent-audit-rc3.md). RC1 cannot see the current library. RC2 can hide that library after an older installation creates its own database, and its reset can reveal the hidden data. See the [RC2 reproduction](release-audit-rc2.md). If no compatible build has been verified, ship a reviewed forward fix or obtain approval to unpublish. Do not force a downgrade or clear site storage to recover playback.
+
+Close older tabs after updating. Earlier code can still use outdated queues and does not take the shared budget lock.
 
 Rehearse the proposed target on one isolated origin using the current and earlier library names. Check both sets of recordings, downloaded copies, favorites, playlists, preferences and period totals before and after each worker change. With disposable data only, confirm reset clears both stores, survives an offline restart and leaves unrelated databases intact.
 

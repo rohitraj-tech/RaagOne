@@ -37,6 +37,10 @@ The baseline Gitleaks 8.30.1 scan found no matches across eight reachable local 
 
 PL-01 now checks the selected source and current permission again after budget review and aborts notified transfers when permission is withdrawn. A per-track Web Lock prevents redundant concurrent transfers. Revocation cannot undo data already sent. PL-02 now covers both app database names and treats any failed deletion as incomplete. See [recovery restrictions](release.md#rollback). Session counters are scoped to the tab. Calendar usage is shared within the active library.
 
+## RC4 cross-tab controls
+
+A stale tab may have an outdated queue, permission or budget. The player checks catalog membership, authorization and the chosen variant before each stream HEAD and again before handing the URL to the media element. Saved playback checks the catalog and Blob together. A library notification carries no track metadata. Calendar downloads hold a per-library Web Lock through budget review and usage settlement. Native requests already in progress, missed notifications and earlier app versions remain limitations. See the [original reproductions](independent-audit-rc3.md).
+
 ## Offline integrity and retention
 
 The public app shell contains the allowlisted HTML, icons, manifest and bundled assets. Workbox scope follows the Pages base path. Revision keys select a build and SHA-384 checks verify newly fetched shell entries during installation. Tests exercise valid and mismatched updates. A compromised publisher can replace the worker and digests together. This does not authenticate first navigation or recheck every cache hit.

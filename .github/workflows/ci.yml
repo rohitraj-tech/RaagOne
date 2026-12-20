@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_tag:
-        description: 'Deploy the selected tag to Pages. Enter the exact approved tag, e.g. v0.1.0-rc.3'
+        description: 'Deploy the selected tag to Pages. Enter the exact approved tag, e.g. v0.1.0-rc.4'
         type: string
         required: true
 
