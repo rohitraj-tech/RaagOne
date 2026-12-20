@@ -33,10 +33,16 @@ function currentSessionStorage(): Storage | undefined {
   }
 }
 const canPlay = (type: string) => audio.canPlayType(type);
+const budgetChannel =
+  typeof BroadcastChannel === 'undefined'
+    ? null
+    : new BroadcastChannel('raagone-budget');
 const passport = new DataPassport(
   defaultPreferences,
   canPlay,
   currentSessionStorage(),
+  (key, delta) => storage.periodUsage(key, delta),
+  () => budgetChannel?.postMessage('usage'),
 );
 const offline = new OfflineCache(storage, canPlay, passport);
 const resolveOffline = (track: Track, signal: AbortSignal) =>
@@ -91,6 +97,17 @@ const controller = new AudioController(audio, {
   },
 });
 const lifecycle = new AbortController();
+const rolloverTimer = window.setInterval(passport.checkPeriod, 15000);
+function refreshBudget() {
+  passport.checkPeriod();
+  void passport.refreshUsage();
+}
+budgetChannel?.addEventListener('message', refreshBudget);
+window.addEventListener('focus', refreshBudget, { signal: lifecycle.signal });
+lifecycle.signal.addEventListener('abort', () => {
+  clearInterval(rolloverTimer);
+  budgetChannel?.close();
+});
 const disconnectMediaSession = connectMediaSession(
   controller,
   navigator.mediaSession,

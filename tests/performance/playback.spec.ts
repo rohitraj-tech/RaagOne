@@ -155,7 +155,7 @@ test('offline audio cache hit rate across restarts', async ({ page }, info) => {
     await expect(
       page.getByText('Available offline', { exact: true }),
     ).toBeVisible();
-    expect(server.requests).toHaveLength(1);
+    expect(server.requests.map((r) => r.method)).toEqual(['HEAD', 'GET']);
     const times = [];
     for (let i = 0; i < 10; i++) {
       await page.reload();
@@ -174,11 +174,11 @@ test('offline audio cache hit rate across restarts', async ({ page }, info) => {
       JSON.stringify({
         profile: info.project.name,
         startsMs: summary(times),
-        downloadBytes: server.requests[0]?.bytesWritten,
-        additionalRequests: server.requests.length - 1,
+        downloadBytes: server.requests[1]?.bytesWritten,
+        additionalRequests: server.requests.length - 2,
       }),
     );
-    expect(server.requests).toHaveLength(1);
+    expect(server.requests.map((r) => r.method)).toEqual(['HEAD', 'GET']);
   } finally {
     await server.close();
   }

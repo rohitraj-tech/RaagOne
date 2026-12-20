@@ -100,6 +100,10 @@ export class LocalAudioLibrary {
     }
   }
 
+  forget(id: string) {
+    this.temporaryFiles.delete(id);
+  }
+
   async resolve(
     track: Track,
     signal?: AbortSignal,

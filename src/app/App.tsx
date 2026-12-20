@@ -114,6 +114,31 @@ export function App({
     return () => window.removeEventListener('focus', offline.refresh);
   }, [offline, tracks]);
 
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('raagone-preferences');
+    channel.onmessage = async () => {
+      const generation = preferenceEdit.current;
+      try {
+        const saved = await store.readPreferences();
+        if (!saved || generation !== preferenceEdit.current) return;
+        latestPreferences.current = committedPreferences.current = saved;
+        setPreferences(saved);
+        passport.configure(saved);
+      } catch {
+        controller.reportStorageWarning();
+      }
+    };
+    return () => channel.close();
+  }, [controller, store, passport]);
+
+  function notifyPreferences() {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('raagone-preferences');
+    channel.postMessage('changed');
+    channel.close();
+  }
+
   async function savePreferences(
     change: (previous: Preferences) => Preferences,
   ): Promise<boolean> {
@@ -123,6 +148,7 @@ export function App({
     try {
       committedPreferences.current = await store.updatePreferences(change);
       passport.configure(committedPreferences.current);
+      notifyPreferences();
       if (preferenceEdit.current === edit) {
         latestPreferences.current = committedPreferences.current;
         setPreferences(committedPreferences.current);
@@ -135,6 +161,30 @@ export function App({
       }
       controller.reportStorageWarning();
       return false;
+    }
+  }
+
+  async function deleteTrack(track: Track) {
+    if (
+      !window.confirm(
+        'Remove “' +
+          track.title +
+          '” from this library, playlists and offline storage? The original file stays on your device.',
+      )
+    )
+      return;
+    try {
+      if (offline.getSnapshot().transfer?.id === track.id) offline.cancel();
+      const saved = await store.deleteTrack(track.id);
+      if (track.online) offline.revoke(track.id);
+      library.forget(track.id);
+      controller.forgetTrack(track.id);
+      committedPreferences.current = latestPreferences.current = saved;
+      setPreferences(saved);
+      notifyPreferences();
+      setImportNotice('Removed from this library.');
+    } catch {
+      controller.reportStorageWarning();
     }
   }
 
@@ -359,6 +409,35 @@ export function App({
               {storagePanels}
             </div>
           )}
+          {store.hasAlternateLibrary &&
+            (page.id === 'library' || page.id === 'settings') && (
+              <section className="content-panel stack">
+                <h2>Two libraries on this device</h2>
+                <p>
+                  You are using the{' '}
+                  {store.usingEarlierLibrary ? 'earlier' : 'current'} library.
+                  Switching reloads this tab and stops playback. Reset clears
+                  both libraries.
+                </p>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={importing || downloading}
+                  onClick={() => {
+                    try {
+                      store.switchLibrary();
+                    } catch {
+                      setImportNotice(
+                        'Allow session storage to switch libraries.',
+                      );
+                    }
+                  }}
+                >
+                  Open {store.usingEarlierLibrary ? 'current' : 'earlier'}{' '}
+                  library
+                </button>
+              </section>
+            )}
           {page.id === 'search' && (
             <LibrarySearch tracks={tracks} {...listProps} />
           )}
@@ -375,6 +454,7 @@ export function App({
                   tracks={tracks}
                   controller={controller}
                   offline={offline}
+                  remove={deleteTrack}
                   {...listProps}
                 />
               ) : (
@@ -453,6 +533,8 @@ export function App({
               <div className="stack">
                 <SettingsView
                   budgetMb={preferences.budgetMb}
+                  budgetPeriod={preferences.budgetPeriod ?? 'session'}
+                  warningPercent={preferences.warningPercent ?? 100}
                   listeningMinutes={
                     preferences.listeningMinutes ?? defaultMinutes
                   }
@@ -515,8 +597,12 @@ function LibraryTracks({
   controller,
   tracks,
   offline,
+  remove,
   ...props
-}: LibraryTrackProps & { offline: OfflineCache }) {
+}: LibraryTrackProps & {
+  offline: OfflineCache;
+  remove: (track: Track) => Promise<void>;
+}) {
   const order = useSyncExternalStore(
     controller.subscribe,
     () => controller.getSnapshot().order,
@@ -541,6 +627,15 @@ function LibraryTracks({
             onClick={() => controller.addToQueue(track.id)}
           >
             <Icon name="plus" size={18} />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={'Remove ' + track.title + ' from library'}
+            title="Remove from library"
+            onClick={() => void remove(track)}
+          >
+            ×
           </button>
           <OfflineTrackActions
             track={track}

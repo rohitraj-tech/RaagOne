@@ -1,3 +1,4 @@
+import type { BudgetPeriod } from '../data-budget/budget';
 import type { QualityPreset } from '../audio-sources/online-source';
 
 export interface Playlist {
@@ -10,6 +11,8 @@ export interface Preferences {
   favorites: string[];
   playlists: Playlist[];
   budgetMb: number;
+  budgetPeriod?: BudgetPeriod;
+  warningPercent?: number;
   qualityPreset?: QualityPreset;
   listeningMinutes?: number;
   allowQualityAdjustment?: boolean;

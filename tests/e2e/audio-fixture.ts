@@ -92,11 +92,13 @@ export async function audioFixture({
   latencyMs,
   bytesPerSecond,
   durationSeconds = 42,
+  unknownHead = false,
   interruptAfterBytes,
 }: {
   latencyMs: number;
   bytesPerSecond: number;
   durationSeconds?: number;
+  unknownHead?: boolean;
   interruptAfterBytes?: number;
 }) {
   const sounds = new Map([
@@ -143,6 +145,8 @@ export async function audioFixture({
         'Accept-Ranges': 'bytes',
         'Content-Length': end - start + 1,
       };
+      if (unknownHead && request.method === 'HEAD')
+        delete headers['Content-Length'];
       if (range)
         headers['Content-Range'] = `bytes ${start}-${end}/${data.length}`;
       entry.status = range ? 206 : 200;

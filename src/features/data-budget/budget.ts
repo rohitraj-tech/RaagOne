@@ -6,7 +6,28 @@ import type {
 export const bytesPerMb = 1_000_000;
 export const defaultMinutes = 30;
 
+export type BudgetPeriod = 'session' | 'daily' | 'monthly';
+
+// Local calendar boundaries follow device time, including DST and month length.
+export function periodWindow(period: BudgetPeriod, now = new Date()) {
+  if (period === 'session') return { key: 'session', resetAt: null };
+  const year = now.getFullYear(),
+    month = now.getMonth(),
+    day = now.getDate();
+  return period === 'daily'
+    ? {
+        key: 'day-' + year + '-' + (month + 1) + '-' + day,
+        resetAt: new Date(year, month, day + 1).getTime(),
+      }
+    : {
+        key: 'month-' + year + '-' + (month + 1),
+        resetAt: new Date(year, month + 1, 1).getTime(),
+      };
+}
+
 export interface PassportSettings {
+  budgetPeriod?: BudgetPeriod;
+  warningPercent?: number;
   budgetMb: number;
   listeningMinutes: number;
   qualityPreset: QualityPreset;
@@ -26,6 +47,15 @@ export const emptyLedger: Ledger = {
   listenedSeconds: 0,
   networkUnknown: false,
 };
+
+export function combineUsage(a: Ledger, b: Ledger): Ledger {
+  return {
+    estimatedBytes: a.estimatedBytes + b.estimatedBytes,
+    measuredBytes: a.measuredBytes + b.measuredBytes,
+    listenedSeconds: a.listenedSeconds + b.listenedSeconds,
+    networkUnknown: a.networkUnknown || b.networkUnknown,
+  };
+}
 
 export function estimateBytes(bitrateKbps: number, seconds: number): number {
   return Math.max(0, bitrateKbps) * 125 * Math.max(0, seconds);

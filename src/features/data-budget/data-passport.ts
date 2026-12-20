@@ -4,6 +4,9 @@ import {
 } from '../audio-sources/online-source';
 import {
   affordableVariants,
+  bytesPerMb,
+  combineUsage,
+  periodWindow,
   defaultMinutes,
   emptyLedger,
   estimateBytes,
@@ -23,18 +26,25 @@ type Warning =
       lower: AudioVariant[];
       lowerOverride: AudioVariant | null;
     }
-  | { kind: 'download'; title: string; bytes: number };
+  | { kind: 'download'; title: string; bytes: number | undefined };
 type Decision = AudioVariant | 'override';
 const sessionKey = 'raagone-data-passport-v1';
 
 function settingsFrom(
   preferences: Pick<
     Preferences,
-    'budgetMb' | 'listeningMinutes' | 'qualityPreset' | 'allowQualityAdjustment'
+    | 'budgetMb'
+    | 'listeningMinutes'
+    | 'qualityPreset'
+    | 'allowQualityAdjustment'
+    | 'budgetPeriod'
+    | 'warningPercent'
   >,
 ): PassportSettings {
   return {
     budgetMb: preferences.budgetMb,
+    budgetPeriod: preferences.budgetPeriod ?? 'session',
+    warningPercent: preferences.warningPercent ?? 100,
     listeningMinutes: preferences.listeningMinutes ?? defaultMinutes,
     qualityPreset: preferences.qualityPreset ?? 'auto',
     allowQualityAdjustment: preferences.allowQualityAdjustment ?? false,
@@ -71,7 +81,13 @@ export class DataPassport {
   private lastPublished = -Infinity;
   private reserved = 0;
   private reply: ((decision: Decision) => void) | undefined;
+  private key = 'session';
+  private revision = 0;
+  private unsent = emptyLedger;
+  private disposed = false;
   private state: {
+    resetAt: number | null;
+    syncFailed: boolean;
     settings: PassportSettings;
     ledger: Ledger;
     warning: Warning | null;
@@ -82,20 +98,27 @@ export class DataPassport {
     preferences: Preferences,
     readonly canPlay: (type: string) => string,
     private storage: Storage | undefined = undefined,
+    private readonly usage?: (key: string, delta?: Ledger) => Promise<Ledger>,
+    private readonly notify?: () => void,
   ) {
     this.ledger = restore(storage);
     this.state = {
       settings: settingsFrom(preferences),
+      resetAt: null,
+      syncFailed: false,
       ledger: this.ledger,
       warning: null,
       reservedBytes: 0,
     };
+    this.checkPeriod();
   }
 
   getSnapshot = () => this.state;
 
   clearSession(): void {
     // An aborted download can still call flush from its finally block.
+    this.disposed = true;
+    this.revision++;
     const storage = this.storage;
     this.storage = undefined;
     storage?.removeItem(sessionKey);
@@ -109,20 +132,87 @@ export class DataPassport {
 
   configure(preferences: Preferences): void {
     this.update({ settings: settingsFrom(preferences) });
+    this.checkPeriod();
+  }
+
+  checkPeriod = () => {
+    if (this.disposed) return;
+    const { key, resetAt } = periodWindow(
+      this.state.settings.budgetPeriod ?? 'session',
+    );
+    if (key === this.key) {
+      if (resetAt !== this.state.resetAt) this.update({ resetAt });
+      return;
+    }
+    this.flush();
+    this.revision++;
+    this.key = key;
+    this.unsent = emptyLedger;
+    this.ledger = key === 'session' ? restore(this.storage) : emptyLedger;
+    this.update({ ledger: this.ledger, resetAt, syncFailed: false });
+    if (key !== 'session') void this.refreshUsage();
+  };
+
+  // Outstanding reads may finish after a period switch or a newer write.
+  // Keep any additional samples recorded while the transaction was pending.
+  refreshUsage = async () => {
+    if (this.disposed || this.key === 'session' || !this.usage) return;
+    const key = this.key;
+    const revision = ++this.revision;
+    const delta = this.unsent;
+    this.unsent = emptyLedger;
+    try {
+      const total = await this.usage(
+        key,
+        delta === emptyLedger ? undefined : delta,
+      );
+      if (this.disposed) return;
+      if (delta !== emptyLedger) this.notify?.();
+      if (revision !== this.revision) return;
+      this.ledger = combineUsage(total, this.unsent);
+      this.update({ ledger: this.ledger, syncFailed: false });
+    } catch {
+      if (this.disposed || key !== this.key) return;
+      if (delta !== emptyLedger) this.unsent = combineUsage(delta, this.unsent);
+      this.update({ syncFailed: true });
+    }
+  };
+
+  private addUsage(delta: Ledger) {
+    this.ledger = combineUsage(this.ledger, delta);
+    if (this.key !== 'session') this.unsent = combineUsage(this.unsent, delta);
+  }
+
+  private warningAllowance() {
+    const { budgetMb, warningPercent = 100 } = this.state.settings;
+    return (
+      this.availableBytes() -
+      (budgetMb * bytesPerMb * (100 - warningPercent)) / 100
+    );
+  }
+
+  private async beforeNetwork(signal: AbortSignal) {
+    this.checkPeriod();
+    await this.refreshUsage();
+    signal.throwIfAborted();
+    if (this.state.syncFailed)
+      throw new Error('Could not verify the shared budget. Try again.');
   }
 
   markNetwork = (): void => {
     if (this.ledger.networkUnknown) return;
-    this.ledger = { ...this.ledger, networkUnknown: true };
+    this.addUsage({ ...emptyLedger, networkUnknown: true });
     this.flush();
   };
 
   recordMeasured = (bytes: number): void => {
     if (bytes <= 0) return;
-    this.ledger = {
-      ...this.ledger,
-      measuredBytes: this.ledger.measuredBytes + bytes,
-    };
+    this.checkPeriod();
+    this.addUsage({
+      ...emptyLedger,
+      networkUnknown: true,
+      measuredBytes: bytes,
+    });
     this.reserved = Math.max(0, this.reserved - bytes);
     this.publishProgress();
   };
@@ -132,13 +222,14 @@ export class DataPassport {
     bitrateKbps?: number,
     override?: boolean,
   ): boolean => {
+    this.checkPeriod();
     if (seconds > 0) {
-      this.ledger = {
-        ...this.ledger,
-        listenedSeconds: this.ledger.listenedSeconds + seconds,
-        estimatedBytes:
-          this.ledger.estimatedBytes + estimateBytes(bitrateKbps ?? 0, seconds),
-      };
+      this.addUsage({
+        ...emptyLedger,
+        listenedSeconds: seconds,
+        estimatedBytes: estimateBytes(bitrateKbps ?? 0, seconds),
+        networkUnknown: !!bitrateKbps,
+      });
       this.publishProgress();
     }
     // Allow for the next media time update before pausing. Network read-ahead
@@ -146,13 +237,20 @@ export class DataPassport {
     return (
       !bitrateKbps ||
       override === true ||
-      this.availableBytes() > estimateBytes(bitrateKbps, 1)
+      this.warningAllowance() > estimateBytes(bitrateKbps, 1)
     );
   };
 
   flush = (): void => {
-    if (this.state.ledger === this.ledger) return;
+    if (this.disposed) return;
+    if (this.state.ledger === this.ledger && this.unsent === emptyLedger)
+      return;
     this.lastPublished = Date.now();
+    if (this.key !== 'session') {
+      this.update({ ledger: this.ledger, reservedBytes: this.reserved });
+      void this.refreshUsage();
+      return;
+    }
     try {
       this.storage?.setItem(sessionKey, JSON.stringify(this.ledger));
       this.storage?.removeItem(legacyPassportKey);
@@ -178,9 +276,11 @@ export class DataPassport {
     signal: AbortSignal,
   ): Promise<{ variant: AudioVariant; override: boolean }> {
     signal.throwIfAborted();
+    if (this.state.settings.budgetPeriod !== 'session')
+      await this.beforeNetwork(signal);
     const { settings } = this.state;
     const horizon = planningSeconds(settings, this.ledger);
-    const budget = this.availableBytes();
+    const budget = this.warningAllowance();
     const bytes = estimateBytes(preferred.bitrateKbps, horizon);
     if (bytes <= budget) return { variant: preferred, override: false };
     const lower = affordableVariants(compatible, budget, horizon).filter(
@@ -205,11 +305,13 @@ export class DataPassport {
 
   async reviewDownload(
     title: string,
-    bytes: number,
+    bytes: number | undefined,
     signal: AbortSignal,
   ): Promise<void> {
     signal.throwIfAborted();
-    if (bytes > this.availableBytes()) {
+    if (this.state.settings.budgetPeriod !== 'session')
+      await this.beforeNetwork(signal);
+    if (bytes === undefined || bytes > this.warningAllowance()) {
       this.flush();
       await this.ask({ kind: 'download', title, bytes }, signal);
     }

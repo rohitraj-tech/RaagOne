@@ -36,6 +36,70 @@ async function start(page: Page, title: string) {
     .click();
 }
 
+test('a second tab reuses a completed copy without repeating the body', async ({
+  page,
+  context,
+}) => {
+  const fixture = await audioFixture({ latencyMs: 60, bytesPerSecond: 200000 });
+  try {
+    await useUnmeteredConnection(page);
+    await page.goto('./#library');
+    await source(page, fixture.origin, 'Once');
+    const other = await context.newPage();
+    await useUnmeteredConnection(other);
+    await other.goto('./#library');
+    await expect(
+      other.getByRole('button', { name: 'Download Once', exact: true }),
+    ).toBeEnabled();
+    await Promise.all([start(page, 'Once'), start(other, 'Once')]);
+    const saved = (p: Page) =>
+      p.getByRole('button', { name: 'Remove offline copy of Once' });
+    await expect
+      .poll(
+        async () => (await saved(page).count()) + (await saved(other).count()),
+        { timeout: 12000 },
+      )
+      .toBe(1);
+    const stale = (await saved(page).count()) ? other : page;
+    await expect(stale.getByText(/already downloading/i)).toBeVisible();
+    await start(stale, 'Once');
+    await expect(saved(stale)).toBeVisible();
+    expect(fixture.requests.map((r) => r.method)).toEqual(['HEAD', 'GET']);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('one transfer across tabs and retry after the owner closes', async ({
+  page,
+  context,
+}) => {
+  const fixture = await audioFixture({ latencyMs: 50, bytesPerSecond: 125000 });
+  try {
+    await useUnmeteredConnection(page);
+    await page.goto('./#library');
+    await source(page, fixture.origin, 'Shared');
+    const other = await context.newPage();
+    await useUnmeteredConnection(other);
+    await other.goto('./#library');
+    await start(page, 'Shared');
+    const bodies = () => fixture.requests.filter((r) => r.method === 'GET');
+    await expect.poll(() => bodies().length).toBe(1);
+    await start(other, 'Shared');
+    await expect(other.getByText(/already downloading/i)).toBeVisible();
+    expect(bodies()).toHaveLength(1);
+    await page.close();
+    await expect.poll(() => bodies()[0]?.closed).toBe(true);
+    await start(other, 'Shared');
+    await expect(
+      other.getByRole('button', { name: 'Remove offline copy of Shared' }),
+    ).toBeVisible({ timeout: 12000 });
+    expect(bodies()).toHaveLength(2);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('a stale tab cannot start a download after another tab revokes permission', async ({
   page,
   context,
@@ -95,7 +159,10 @@ test('requires offline consent and plays a completed copy after an offline reloa
     ).toBeVisible();
     expect(
       fixture.requests.map(({ method, range }) => ({ method, range })),
-    ).toEqual([{ method: 'GET', range: undefined }]);
+    ).toEqual([
+      { method: 'HEAD', range: undefined },
+      { method: 'GET', range: undefined },
+    ]);
     await expect
       .poll(() =>
         page.evaluate(() => Boolean(navigator.serviceWorker.controller)),
@@ -109,7 +176,7 @@ test('requires offline consent and plays a completed copy after an offline reloa
     const player = page.getByRole('region', { name: 'Playback controls' });
     await player.getByRole('button', { name: 'Play', exact: true }).click();
     await expect(player.getByRole('status')).toHaveText('Playing');
-    expect(fixture.requests).toHaveLength(1);
+    expect(fixture.requests).toHaveLength(2);
     await page
       .getByRole('checkbox', {
         name: 'Permission to save Offline tone offline',
@@ -145,7 +212,9 @@ test('cancels a partial download and rejects a broken connection without publish
       .toBeGreaterThan(0);
     await page.getByRole('button', { name: 'Cancel download' }).click();
     await expect(page.getByText('Download cancelled.')).toBeVisible();
-    await expect.poll(() => slow.requests[0]?.closed).toBe(true);
+    await expect
+      .poll(() => slow.requests.find((r) => r.method === 'GET')?.closed)
+      .toBe(true);
     await source(page, interrupted.origin, 'Broken tone');
     await start(page, 'Broken tone');
     await expect(page.getByRole('alert')).toContainText(

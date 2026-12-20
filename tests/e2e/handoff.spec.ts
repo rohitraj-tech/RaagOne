@@ -99,7 +99,7 @@ test('defers interrupted and unavailable streams, keeps a saved copy playing, an
       'Later stream',
     ]);
     const before = stream.requests.length;
-    expect(cache.requests.map(({ method }) => method)).toEqual(['GET']);
+    expect(cache.requests.map(({ method }) => method)).toEqual(['HEAD', 'GET']);
     await context.setOffline(false);
     const recover = page.getByRole('button', {
       name: 'Restore deferred tracks to queue',

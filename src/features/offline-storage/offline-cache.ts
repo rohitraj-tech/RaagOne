@@ -10,6 +10,7 @@ import { SourceLoadError, type AudioSource, type Track } from '../player/model';
 import { downloadAudio } from './download-audio';
 import {
   authorizedCopy,
+  matchingVariant,
   defaultOfflineSettings,
   maxDownloadBytes,
   mebibyte,
@@ -69,6 +70,15 @@ export class OfflineCache {
     }
   };
 
+  // No URLs or titles cross the channel. The catalog is authoritative even
+  // when a suspended tab misses a notification.
+  revoke(id: string) {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('raagone-downloads');
+    channel.postMessage({ id, revoked: true });
+    channel.close();
+  }
+
   async start(track: Track): Promise<void> {
     if (this.active || !track.online || track.online.offlineAllowed !== true)
       return;
@@ -81,109 +91,151 @@ export class OfflineCache {
       total: 0,
     };
     this.update({ transfer, notice: '', error: false });
+    const channel =
+      typeof BroadcastChannel === 'undefined'
+        ? null
+        : new BroadcastChannel('raagone-downloads');
+    let revoked = false;
+    if (channel)
+      channel.onmessage = ({ data }) => {
+        if (data?.id === track.id && data.revoked === true) {
+          revoked = true;
+          operation.abort();
+        }
+      };
     try {
-      const settings =
-        (await this.store.readOfflineSettings()) ?? defaultOfflineSettings;
-      if (isMetered(networkHints(navigator)) && !settings.allowMetered) {
+      // A browser-managed lock is released on completion, abort or tab exit.
+      // Do not enqueue a second download that might run after the user leaves.
+      if (!navigator.locks)
         throw new Error(
-          'Downloads are paused on cellular or data-saving connections. You can allow them in Settings.',
+          'This browser cannot coordinate safe offline downloads. Use a browser with Web Locks.',
         );
-      }
-      if (!navigator.onLine)
-        throw new Error('Connect to the internet to download this track.');
-      if (settings.limitMiB <= 0)
-        throw new Error('Set a positive offline cache limit in Settings.');
-      const saved = await this.store.readTrack(track.id);
-      operation.signal.throwIfAborted();
-      if (saved?.online?.offlineAllowed !== true)
-        throw new Error(
-          'Permission to save this track is no longer available.',
-        );
-      const source = validateOnlineSource(
-        saved.online.variants,
-        saved.online.authorization === 'user-confirmed',
-        window.location.origin,
-      );
-      const variant = chooseVariant(source.variants, 'saver', this.canPlay);
-      if (!variant)
-        throw new Error(
-          'No downloadable variant is supported by this browser.',
-        );
-      let lastProgress = -Infinity;
-      const limit = Math.min(settings.limitMiB * mebibyte, maxDownloadBytes);
-      let expectedLength: number | undefined;
-      this.passport.markNetwork();
-      // Skip the HEAD when even the largest allowed response fits. Otherwise
-      // ask before opening a media body, which the browser could read ahead.
-      if (this.passport.availableBytes() < limit) {
-        const verified = await prepareOnlineAudio(
-          { ...source, variants: [variant] },
-          {
-            preset: 'saver',
-            connection: undefined,
-            canPlay: this.canPlay,
-            signal: operation.signal,
-            appOrigin: window.location.origin,
-          },
-        );
-        expectedLength = verified.byteLength;
-        if (expectedLength === undefined)
-          throw new Error(
-            'This host does not report a size that Data Passport can review before downloading.',
-          );
-        if (expectedLength > limit)
-          throw new Error(
-            'This file exceeds the offline cache or per-file limit.',
-          );
-        await this.passport.reviewDownload(
-          track.title,
-          expectedLength,
-          operation.signal,
-        );
-      }
-      this.passport.reserveDownload(expectedLength ?? limit);
-      const audio = await downloadAudio(variant, {
-        signal: operation.signal,
-        limit,
-        ...(expectedLength === undefined ? {} : { expectedLength }),
-        onBytes: this.passport.recordMeasured,
-        progress: (received, total) => {
-          if (!received) this.passport.reserveDownload(total);
-          const now = performance.now();
-          if (received === total || now - lastProgress >= 100) {
-            lastProgress = now;
-            this.update({ transfer: { ...transfer, received, total } });
+      await navigator.locks.request(
+        'raagone-download-' + track.id,
+        { ifAvailable: true },
+        async (lock) => {
+          if (!lock)
+            throw new Error('Another tab is already downloading this track.');
+          if (await this.store.readDownload(track.id)) {
+            this.update({ notice: 'Already saved for offline playback.' });
+            return;
           }
+          await this.transfer(track, operation, transfer);
         },
-      });
-      await this.store.saveDownload(
-        { trackId: track.id, audio, variant, lastUsedAt: Date.now() },
-        operation.signal,
       );
-      this.update({ notice: 'Saved for offline playback.' });
     } catch (error) {
       if (operation.signal.aborted) {
-        this.update({ notice: 'Download cancelled.' });
-      } else {
-        const message =
-          error instanceof Error && error.name === 'QuotaExceededError'
-            ? 'Device storage is full. Remove an offline download and try again.'
-            : error instanceof DOMException ||
-                error instanceof TypeError ||
-                error instanceof SourceLoadError
-              ? 'The download could not finish. Check your connection or available storage and try again.'
-              : error instanceof Error
-                ? error.message
-                : 'The download could not finish.';
-        this.update({ notice: message, error: true });
-      }
+        this.update({
+          notice: revoked
+            ? 'Offline permission was revoked.'
+            : 'Download cancelled.',
+        });
+      } else this.reportFailure(error);
     } finally {
+      channel?.close();
       this.passport.reserveDownload(0);
       this.passport.flush();
       await this.refresh();
       this.active = undefined;
       this.update({ transfer: null });
     }
+  }
+
+  private async transfer(
+    track: Track,
+    operation: AbortController,
+    transfer: Transfer,
+  ) {
+    const settings =
+      (await this.store.readOfflineSettings()) ?? defaultOfflineSettings;
+    if (isMetered(networkHints(navigator)) && !settings.allowMetered) {
+      throw new Error(
+        'Downloads are paused on cellular or data-saving connections. You can allow them in Settings.',
+      );
+    }
+    if (!navigator.onLine)
+      throw new Error('Connect to the internet to download this track.');
+    if (settings.limitMiB <= 0)
+      throw new Error('Set a positive offline cache limit in Settings.');
+    const saved = await this.store.readTrack(track.id);
+    operation.signal.throwIfAborted();
+    if (saved?.online?.offlineAllowed !== true)
+      throw new Error('Permission to save this track is no longer available.');
+    const source = validateOnlineSource(
+      saved.online.variants,
+      saved.online.authorization === 'user-confirmed',
+      window.location.origin,
+    );
+    const variant = chooseVariant(source.variants, 'saver', this.canPlay);
+    if (!variant)
+      throw new Error('No downloadable variant is supported by this browser.');
+    let lastProgress = -Infinity;
+    const limit = Math.min(settings.limitMiB * mebibyte, maxDownloadBytes);
+    this.passport.markNetwork();
+    // A HEAD distinguishes unknown costs before the browser opens a body.
+    const verified = await prepareOnlineAudio(
+      { ...source, variants: [variant] },
+      {
+        preset: 'saver',
+        connection: undefined,
+        canPlay: this.canPlay,
+        signal: operation.signal,
+        appOrigin: window.location.origin,
+      },
+    );
+    const expectedLength = verified.byteLength;
+    if (expectedLength !== undefined && expectedLength > limit)
+      throw new Error('This file exceeds the offline cache or per-file limit.');
+    await this.passport.reviewDownload(
+      track.title,
+      expectedLength,
+      operation.signal,
+    );
+    // A budget decision can stay open while another tab revokes permission.
+    // Recheck the selected URL, MIME and rate immediately before the GET.
+    const latest = await this.store.readTrack(track.id);
+    operation.signal.throwIfAborted();
+    if (
+      latest?.id !== track.id ||
+      latest.online?.authorization !== 'user-confirmed' ||
+      latest.online.offlineAllowed !== true ||
+      !latest.online.variants.some((item) => matchingVariant(item, variant))
+    )
+      throw new Error('Offline permission was revoked or the source changed.');
+    this.passport.reserveDownload(expectedLength ?? limit);
+    const audio = await downloadAudio(variant, {
+      signal: operation.signal,
+      limit,
+      ...(expectedLength === undefined ? {} : { expectedLength }),
+      onBytes: this.passport.recordMeasured,
+      progress: (received, total) => {
+        if (!received) this.passport.reserveDownload(total);
+        const now = performance.now();
+        if (received === total || now - lastProgress >= 100) {
+          lastProgress = now;
+          this.update({ transfer: { ...transfer, received, total } });
+        }
+      },
+    });
+    await this.store.saveDownload(
+      { trackId: track.id, audio, variant, lastUsedAt: Date.now() },
+      operation.signal,
+    );
+    this.update({ notice: 'Saved for offline playback.' });
+  }
+
+  private reportFailure(error: unknown) {
+    const message =
+      error instanceof Error && error.name === 'QuotaExceededError'
+        ? 'Device storage is full. Remove an offline download and try again.'
+        : error instanceof DOMException ||
+            error instanceof TypeError ||
+            error instanceof SourceLoadError
+          ? 'The download could not finish. Check your connection or available storage and try again.'
+          : error instanceof Error
+            ? error.message
+            : 'The download could not finish.';
+    this.update({ notice: message, error: true });
   }
 
   cancel = (): void => {
@@ -227,6 +279,7 @@ export class OfflineCache {
     if (!allowed && this.state.transfer?.id === id) this.cancel();
     try {
       const track = await this.store.setOfflinePermission(id, allowed);
+      if (!allowed) this.revoke(id);
       await this.refresh();
       return track;
     } catch {

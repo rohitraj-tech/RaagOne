@@ -5,6 +5,8 @@ import type { PassportSettings } from '../data-budget/budget';
 
 export function SettingsView({
   budgetMb,
+  budgetPeriod = 'session',
+  warningPercent = 100,
   listeningMinutes,
   allowQualityAdjustment,
   save,
@@ -14,7 +16,11 @@ export function SettingsView({
   save: (
     settings: Pick<
       PassportSettings,
-      'budgetMb' | 'listeningMinutes' | 'allowQualityAdjustment'
+      | 'budgetMb'
+      | 'listeningMinutes'
+      | 'allowQualityAdjustment'
+      | 'budgetPeriod'
+      | 'warningPercent'
     >,
   ) => Promise<boolean>;
   saveQuality: (preset: QualityPreset) => Promise<boolean>;
@@ -33,12 +39,30 @@ export function SettingsView({
         audio use no network data.
       </p>
       <form
+        key={[
+          budgetMb,
+          listeningMinutes,
+          allowQualityAdjustment,
+          budgetPeriod,
+          warningPercent,
+        ].join('-')}
         className="online-form stack"
         onChange={() => setSaved(false)}
         onSubmit={(event) => {
           event.preventDefault();
           const data = new FormData(event.currentTarget);
           const budget = Number(data.get('budget'));
+          const period = data.get('period');
+          const threshold = Number(data.get('threshold'));
+          if (
+            (period !== 'daily' &&
+              period !== 'monthly' &&
+              period !== 'session') ||
+            !Number.isInteger(threshold) ||
+            threshold < 1 ||
+            threshold > 100
+          )
+            return;
           const minutes = Number(data.get('minutes'));
           if (
             !Number.isInteger(budget) ||
@@ -51,6 +75,8 @@ export function SettingsView({
             return;
           void save({
             budgetMb: budget,
+            budgetPeriod: period,
+            warningPercent: threshold,
             listeningMinutes: minutes,
             allowQualityAdjustment: data.has('adjust'),
           }).then(setSaved);
@@ -78,6 +104,26 @@ export function SettingsView({
             max={1440}
             step={1}
             defaultValue={listeningMinutes}
+          />
+        </label>
+        <label>
+          Budget period
+          <select name="period" defaultValue={budgetPeriod}>
+            <option value="session">This tab session</option>
+            <option value="daily">Daily across tabs</option>
+            <option value="monthly">Monthly across tabs</option>
+          </select>
+        </label>
+        <label>
+          Warn at (% of budget)
+          <input
+            name="threshold"
+            type="number"
+            min={1}
+            max={100}
+            step={1}
+            required
+            defaultValue={warningPercent}
           />
         </label>
         <label className="online-consent">

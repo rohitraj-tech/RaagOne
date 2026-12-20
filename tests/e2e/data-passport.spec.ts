@@ -91,7 +91,10 @@ test('plays local and saved playlist items at zero budget, then asks before stre
       page.getByRole('button', { name: 'Remove offline copy of Saved tone' }),
     ).toBeVisible();
     await addOnline(page, fixture.origin, 'Online-only tone');
-    expect(fixture.requests.map(({ method }) => method)).toEqual(['GET']);
+    expect(fixture.requests.map(({ method }) => method)).toEqual([
+      'HEAD',
+      'GET',
+    ]);
     await settings(page, 0);
     await nav(page).getByRole('link', { name: 'Playlists' }).click();
     await page
@@ -111,12 +114,12 @@ test('plays local and saved playlist items at zero budget, then asks before stre
       player(page).getByRole('heading', { name: 'Saved tone' }),
     ).toBeVisible();
     await expect(player(page).getByRole('status')).toHaveText('Playing');
-    expect(fixture.requests).toHaveLength(1);
+    expect(fixture.requests).toHaveLength(2);
     await player(page).getByRole('button', { name: 'Next' }).click();
     await expect(warning(page).getByRole('alert')).toContainText(
       'Online-only tone may exceed',
     );
-    expect(fixture.requests).toHaveLength(1);
+    expect(fixture.requests).toHaveLength(2);
     await warning(page).getByRole('button', { name: 'Play anyway' }).click();
     await expect(player(page).getByRole('status')).toHaveText('Playing');
     await expect
@@ -201,6 +204,161 @@ test('offers a lower affordable bitrate and auto-adjusts only after the user per
     ).toEqual(['/economy.wav', '/economy.wav']);
   } finally {
     await fixture.close();
+  }
+});
+
+test('an unknown HEAD size requires consent and a complete sized body', async ({
+  page,
+}) => {
+  const server = await audioFixture({
+    latencyMs: 0,
+    bytesPerSecond: 1048576,
+    unknownHead: true,
+  });
+  try {
+    await page.goto('./#library');
+    await addOnline(page, server.origin, 'Unknown', true);
+    const button = page.getByRole('button', {
+      name: 'Download Unknown',
+      exact: true,
+    });
+    await button.click();
+    await expect(warning(page)).toContainText('is unknown');
+    await warning(page)
+      .getByRole('button', { name: 'Cancel data request' })
+      .click();
+    await expect(button).toBeEnabled();
+    expect(server.requests.map((r) => r.method)).toEqual(['HEAD']);
+    await button.click();
+    await warning(page)
+      .getByRole('button', { name: 'Download anyway' })
+      .click();
+    await expect(
+      page.getByRole('button', { name: 'Remove offline copy of Unknown' }),
+    ).toBeVisible();
+    expect(server.requests.map((r) => r.method)).toEqual([
+      'HEAD',
+      'HEAD',
+      'GET',
+    ]);
+  } finally {
+    await server.close();
+  }
+});
+
+test('calendar usage adds concurrent tab downloads and survives reload', async ({
+  page,
+  context,
+}) => {
+  const server = await audioFixture({ latencyMs: 10, bytesPerSecond: 512000 });
+  try {
+    await page.goto('./#settings');
+    const other = await context.newPage();
+    await useUnmeteredConnection(other);
+    await other.goto('./#settings');
+    await expect(other.getByLabel('Budget period')).toHaveValue('session');
+    await page.getByLabel('Budget period').selectOption('daily');
+    await page.getByLabel('Warn at').fill('80');
+    await settings(page, 10);
+    await expect(other.getByLabel('Budget period')).toHaveValue('daily');
+    await page.goto('./#library');
+    await addOnline(page, server.origin, 'Alpha', true);
+    await addOnline(page, server.origin, 'Beta', true);
+    await other.goto('./#library');
+    await other.reload();
+    await Promise.all(
+      [page, other].map(async (p, i) => {
+        const title = i ? 'Beta' : 'Alpha';
+        await p
+          .getByRole('button', { name: 'Download ' + title, exact: true })
+          .click();
+        await expect(
+          p.getByRole('button', { name: 'Remove offline copy of ' + title }),
+        ).toBeVisible({ timeout: 12000 });
+        await p.goto('./#settings');
+        await expect(
+          p.getByText('Measured download payload').locator('..'),
+        ).toContainText('0.672 MB');
+      }),
+    );
+    await page.reload();
+    await expect(
+      page.getByText('Measured download payload').locator('..'),
+    ).toContainText('0.672 MB');
+    await expect(page.getByLabel('Warn at')).toHaveValue('80');
+  } finally {
+    await server.close();
+  }
+});
+
+test('revocation closes a pending budget override before any GET', async ({
+  page,
+  context,
+}) => {
+  const server = await audioFixture({ latencyMs: 0, bytesPerSecond: 1048576 });
+  try {
+    await page.goto('./#settings');
+    await settings(page, 0);
+    await page.goto('./#library');
+    await addOnline(page, server.origin, 'Withdrawn', true);
+    await page
+      .getByRole('button', { name: 'Download Withdrawn', exact: true })
+      .click();
+    await expect(warning(page)).toBeVisible();
+    const other = await context.newPage();
+    await other.goto('./#library');
+    const permission = other.getByRole('checkbox', {
+      name: 'Permission to save Withdrawn offline',
+    });
+    await expect(permission).toBeChecked();
+    await permission.click();
+    await expect(permission).not.toBeChecked();
+    await expect(
+      other.getByRole('button', { name: 'Download Withdrawn' }),
+    ).toHaveCount(0);
+    await expect(warning(page)).toHaveCount(0);
+    await expect(page.getByText(/permission.*revoked/i)).toBeVisible();
+    expect(server.requests.map((r) => r.method)).toEqual(['HEAD']);
+  } finally {
+    await server.close();
+  }
+});
+
+test('rechecks consent when a tab misses the revocation message', async ({
+  page,
+  context,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(window, 'BroadcastChannel', { value: undefined }),
+  );
+  const server = await audioFixture({ latencyMs: 0, bytesPerSecond: 1048576 });
+  try {
+    await page.goto('./#settings');
+    await settings(page, 0);
+    await page.goto('./#library');
+    await addOnline(page, server.origin, 'Race', true);
+    await page
+      .getByRole('button', { name: 'Download Race', exact: true })
+      .click();
+    await expect(warning(page)).toBeVisible();
+    const other = await context.newPage();
+    await other.goto('./#library');
+    const permission = other.getByRole('checkbox', {
+      name: 'Permission to save Race offline',
+    });
+    await expect(permission).toBeChecked();
+    await permission.click();
+    await expect(permission).not.toBeChecked();
+    await expect(
+      other.getByRole('button', { name: 'Download Race' }),
+    ).toHaveCount(0);
+    await warning(page)
+      .getByRole('button', { name: 'Download anyway' })
+      .click();
+    await expect(page.getByRole('alert')).toContainText('revoked');
+    expect(server.requests.map((r) => r.method)).toEqual(['HEAD']);
+  } finally {
+    await server.close();
   }
 });
 

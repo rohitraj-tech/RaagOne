@@ -34,10 +34,8 @@ export function DataUsagePanel({
   offline: OfflineCache;
   controller: AudioController;
 }) {
-  const { settings, ledger, reservedBytes } = useSyncExternalStore(
-    passport.subscribe,
-    passport.getSnapshot,
-  );
+  const { settings, ledger, reservedBytes, resetAt, syncFailed } =
+    useSyncExternalStore(passport.subscribe, passport.getSnapshot);
   const order = useSyncExternalStore(
     controller.subscribe,
     () => controller.getSnapshot().order,
@@ -100,9 +98,20 @@ export function DataUsagePanel({
         <span>/ {settings.budgetMb.toLocaleString()} MB budget</span>
       </div>
       <p>
-        Estimated remaining session budget
+        Estimated remaining {settings.budgetPeriod} budget
         {budget < 0 ? ` · ${formatData(-budget)} over budget` : ''}
       </p>
+      {resetAt !== null && (
+        <p>
+          Shared across tabs. Resets {new Date(resetAt).toLocaleString()} (local
+          time).
+        </p>
+      )}
+      {syncFailed && (
+        <p role="alert">
+          Shared usage could not be verified. Check storage before going online.
+        </p>
+      )}
       <dl className="grid gap-1 text-sm">
         <div>
           <dt>Estimated streaming</dt>
@@ -188,13 +197,26 @@ export function BudgetWarning({
           : 'Review offline download'}
       </h2>
       <p role="alert">
-        {warning.title} may exceed your estimated budget.{' '}
-        {formatData(warning.bytes)}{' '}
-        {warning.kind === 'stream'
-          ? 'estimated for your listening plan'
-          : 'reported file size'}
-        , {formatData(remainingBudget(settings, ledger) - reservedBytes)}{' '}
-        available.
+        {warning.bytes === undefined ? (
+          <>
+            The download size for {warning.title} is unknown. Continue only if
+            you accept the data cost. The transfer must provide a verifiable
+            size to be saved.
+          </>
+        ) : (
+          <>
+            {warning.title} may exceed your{' '}
+            {(settings.warningPercent ?? 100) < 100
+              ? 'warning threshold'
+              : 'estimated budget'}
+            . {formatData(warning.bytes)}{' '}
+            {warning.kind === 'stream'
+              ? 'estimated for your listening plan'
+              : 'reported file size'}
+            , {formatData(remainingBudget(settings, ledger) - reservedBytes)}{' '}
+            available.
+          </>
+        )}
       </p>
       <div className="row-actions">
         {warning.kind === 'stream' &&

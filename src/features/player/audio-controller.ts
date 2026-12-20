@@ -200,6 +200,23 @@ export class AudioController {
     this.flush();
   }
 
+  forgetTrack(id: string): void {
+    if (this.disposed) return;
+    if (this.state.currentId === id) this.pause();
+    this.removeFromQueue(id);
+    const { queue, recentIds, handoff } = this.state;
+    this.update({
+      queue: queue.filter((track) => track.id !== id),
+      recentIds: (recentIds ?? []).filter((key) => key !== id),
+      handoff: {
+        ...handoff,
+        missingIds: handoff.missingIds.filter((key) => key !== id),
+        deferred: handoff.deferred.filter((entry) => entry.id !== id),
+      },
+    });
+    this.flush();
+  }
+
   removeFromQueue(id: string): void {
     if (this.disposed) return;
     const index = this.state.order.indexOf(id);

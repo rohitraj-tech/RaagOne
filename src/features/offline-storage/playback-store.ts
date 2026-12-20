@@ -1,4 +1,5 @@
 import type { PlaybackSession, PlaybackStorage, Track } from '../player/model';
+import { combineUsage, emptyLedger, type Ledger } from '../data-budget/budget';
 import { legacyDatabaseName } from '../../shared/legacy-identifiers';
 import { defaultPreferences, type Preferences } from '../settings/preferences';
 import {
@@ -12,6 +13,8 @@ import {
   type OfflineSettings,
 } from './offline-model';
 
+const currentDatabaseName = 'raagone-playback';
+const libraryChoice = 'raagone-library-choice';
 const schemaVersion = 3;
 const catalogStore = 'tracks';
 const downloadsStore = 'offline-audio';
@@ -28,7 +31,7 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
 
   constructor(
     private readonly factory: IDBFactory,
-    private name = 'raagone-playback',
+    private name = currentDatabaseName,
     private readonly onExternalReset?: () => void,
   ) {}
 
@@ -38,12 +41,50 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
     this.closedForReset = true;
     const db = await this.database?.catch(() => undefined);
     db?.close();
-    return new Promise((resolve, reject) => {
-      const request = this.factory.deleteDatabase(this.name);
-      request.onblocked = onBlocked;
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => resolve();
-    });
+    const names = this.appDatabase
+      ? [currentDatabaseName, legacyDatabaseName]
+      : [this.name];
+    // Attempt both even if one deletion fails. Do not report success until
+    // every open tab has released its connection and both deletions finish.
+    const results = await Promise.allSettled(
+      names.map(
+        (name) =>
+          new Promise<void>((resolve, reject) => {
+            const request = this.factory.deleteDatabase(name);
+            request.onblocked = onBlocked;
+            request.onerror = () => reject(request.error);
+            request.onsuccess = () => resolve();
+          }),
+      ),
+    );
+    if (results.some((result) => result.status === 'rejected'))
+      throw new Error('Incomplete library reset.');
+    if (this.appDatabase) {
+      try {
+        sessionStorage.removeItem(libraryChoice);
+      } catch {
+        /* The library selector is optional. */
+      }
+    }
+  }
+
+  private get appDatabase() {
+    return (
+      this.name === currentDatabaseName || this.name === legacyDatabaseName
+    );
+  }
+
+  hasAlternateLibrary = false;
+  get usingEarlierLibrary() {
+    return this.name === legacyDatabaseName;
+  }
+  switchLibrary() {
+    if (!this.hasAlternateLibrary) return;
+    sessionStorage.setItem(
+      libraryChoice,
+      this.usingEarlierLibrary ? currentDatabaseName : legacyDatabaseName,
+    );
+    window.location.reload();
   }
 
   async restore(): Promise<PlaybackSession | undefined> {
@@ -111,6 +152,29 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
     );
   }
 
+  // Add only this tab's delta inside the transaction. Competing tabs cannot
+  // overwrite one another with snapshots taken before the last write.
+  periodUsage(key: string, delta?: Ledger): Promise<Ledger> {
+    return this.transaction(
+      ['session'],
+      delta ? 'readwrite' : 'readonly',
+      (tx) => {
+        const store = tx.objectStore('session');
+        const id = 'usage-' + key;
+        const request = store.get(id) as IDBRequest<Ledger | undefined>;
+        let total = emptyLedger;
+        request.onsuccess = () => {
+          total = request.result ?? emptyLedger;
+          if (delta) {
+            total = combineUsage(total, delta);
+            store.put(total, id);
+          }
+        };
+        return () => total;
+      },
+    );
+  }
+
   readPreferences(): Promise<Preferences | undefined> {
     return this.request('session', 'readonly', (store) =>
       store.get('preferences'),
@@ -140,6 +204,37 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
 
   async saveOnlineTrack(track: Track): Promise<void> {
     await this.request(catalogStore, 'readwrite', (store) => store.add(track));
+  }
+
+  deleteTrack(id: string): Promise<Preferences> {
+    return this.transaction(
+      ['session', catalogStore, 'files', downloadsStore],
+      'readwrite',
+      (tx) => {
+        tx.objectStore(catalogStore).delete(id);
+        tx.objectStore('files').delete(id);
+        tx.objectStore(downloadsStore).delete(id);
+        const session = tx.objectStore('session');
+        const request = session.get('preferences') as IDBRequest<
+          Preferences | undefined
+        >;
+        let updated: Preferences;
+        request.onsuccess = () => {
+          const prefs = request.result ?? defaultPreferences;
+          updated = {
+            ...prefs,
+            favorites: prefs.favorites.filter((key) => key !== id),
+            playlists: prefs.playlists.map((list) => ({
+              ...list,
+              trackIds: list.trackIds.filter((key) => key !== id),
+            })),
+          };
+          session.put(updated, 'preferences');
+        };
+        // Restore already filters checkpoint IDs against the authoritative catalog.
+        return () => updated;
+      },
+    );
   }
 
   saveTrackDuration(id: string, durationSeconds: number): Promise<void> {
@@ -531,18 +626,29 @@ export class IndexedDbPlaybackStore implements PlaybackStorage {
   }
 
   private async resolveDatabaseName(): Promise<void> {
-    if (this.name !== 'raagone-playback') return;
-    // Reuse existing storage in place. Copying audio into a renamed database
-    // doubles disk usage and can fail under quota pressure. Custom test stores
-    // stay isolated. Older browsers without enumeration use the legacy name.
-    if (
-      !this.factory.databases ||
-      (await this.factory.databases()).some(
-        ({ name }) => name === legacyDatabaseName,
-      )
-    ) {
+    if (!this.appDatabase) return;
+    // A rollback can create an empty earlier database. Prefer the current
+    // library when both exist and expose both without duplicating audio or
+    // silently combining incompatible playlists and permissions.
+    if (!this.factory.databases) {
       this.name = legacyDatabaseName;
+      return;
     }
+    const names = (await this.factory.databases()).map((db) => db.name);
+    this.hasAlternateLibrary =
+      names.includes(currentDatabaseName) && names.includes(legacyDatabaseName);
+    if (this.hasAlternateLibrary) {
+      this.name = currentDatabaseName;
+      try {
+        if (sessionStorage.getItem(libraryChoice) === legacyDatabaseName)
+          this.name = legacyDatabaseName;
+      } catch {
+        /* The current library remains usable with session storage blocked. */
+      }
+    } else
+      this.name = names.includes(legacyDatabaseName)
+        ? legacyDatabaseName
+        : currentDatabaseName;
   }
 
   private request<T>(

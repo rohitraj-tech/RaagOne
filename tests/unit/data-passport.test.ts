@@ -1,11 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { AudioVariant } from '../../src/features/audio-sources/online-source';
 import {
   affordableVariants,
+  combineUsage,
+  type Ledger,
   emptyLedger,
   estimateBytes,
   listeningSeconds,
   planningSeconds,
+  periodWindow,
   remainingBudget,
   remainingGoal,
 } from '../../src/features/data-budget/budget';
@@ -62,6 +65,76 @@ const makePassport = (options = {}) =>
   new DataPassport({ ...preferences, ...options }, () => 'probably');
 
 describe('Data Passport estimates', () => {
+  it('rolls over at local midnight and the following month, including leap years', () => {
+    const start = new Date(2024, 1, 28, 23, 59);
+    expect(periodWindow('daily', start).resetAt).toBe(
+      new Date(2024, 1, 29).getTime(),
+    );
+    expect(periodWindow('monthly', start).resetAt).toBe(
+      new Date(2024, 2, 1).getTime(),
+    );
+    expect(periodWindow('monthly', new Date(2025, 11, 31)).resetAt).toBe(
+      new Date(2026, 0, 1).getTime(),
+    );
+  });
+  it('separates local days and restores the prior total after a clock change', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 31, 23, 59));
+      const periods = new Map<string, Ledger>();
+      const passport = new DataPassport(
+        { ...preferences, budgetPeriod: 'daily' },
+        () => 'probably',
+        undefined,
+        async (key, delta) => {
+          const total = combineUsage(
+            periods.get(key) ?? emptyLedger,
+            delta ?? emptyLedger,
+          );
+          periods.set(key, total);
+          return total;
+        },
+      );
+      passport.recordMeasured(123);
+      await passport.refreshUsage();
+      vi.setSystemTime(new Date(2027, 0, 1, 0, 1));
+      passport.checkPeriod();
+      await passport.refreshUsage();
+      expect(passport.getSnapshot().ledger.measuredBytes).toBe(0);
+      passport.recordMeasured(42);
+      await passport.refreshUsage();
+      vi.setSystemTime(new Date(2026, 11, 31, 23, 59));
+      passport.checkPeriod();
+      await passport.refreshUsage();
+      expect(passport.getSnapshot().ledger.measuredBytes).toBe(123);
+      expect(periods.size).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('blocks calendar spending when shared storage cannot be read', async () => {
+    const passport = new DataPassport(
+      { ...preferences, budgetPeriod: 'monthly' },
+      () => 'probably',
+      undefined,
+      async () => {
+        throw new Error('Storage unavailable');
+      },
+    );
+    await expect(passport.reviewDownload('Tone', 1, signal())).rejects.toThrow(
+      'shared budget',
+    );
+    expect(passport.getSnapshot().syncFailed).toBe(true);
+  });
+
+  it('warns at a custom threshold before the full budget is spent', async () => {
+    const passport = makePassport({ warningPercent: 50 });
+    const review = passport.reviewDownload('Example', 550000, signal());
+    expect(passport.getSnapshot().warning?.kind).toBe('download');
+    passport.respond('override');
+    await review;
+  });
   it('calculates decimal MB, remaining budget, affordable variants and equivalent minutes', () => {
     expect(estimateBytes(64, 3600)).toBe(28_800_000);
     expect(estimateBytes(256, 60)).toBe(1_920_000);
