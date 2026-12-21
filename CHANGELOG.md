@@ -6,6 +6,12 @@ Release tags use `vMAJOR.MINOR.PATCH`. Candidates add `-rc.N`. Versions follow [
 
 No changes recorded.
 
+## 0.1.0-rc.6 — 2026-12-21
+
+- Stop an unapproved download if its remaining payload no longer fits the budget. Retain the measured partial usage and discard the partial file.
+- Recheck the cellular preference, network hints and cache limit after budget approval.
+- Prefer an authorized copy saved during a metadata request. Reassess the streaming allowance before playback and validate any newly selected lower bitrate.
+
 ## 0.1.0-rc.5 — 2026-12-20
 
 - Prefer an authorized copy saved while the playback budget prompt was open.

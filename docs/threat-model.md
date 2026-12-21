@@ -45,6 +45,10 @@ A stale tab may have an outdated queue, permission or budget. The player checks 
 
 An open playback decision or native error may outlive the initial source selection. Recheck saved playback after a budget prompt. Read current settings before network decisions and route a retry through fresh source selection, including current catalog membership and authorization. Cancelling or switching tracks invalidates an outstanding lookup. These measures cannot recall bytes already sent or prevent all browser-managed range requests on a source already in use. See the [RC4 findings](independent-audit-rc4.md).
 
+## RC6 download and streaming decisions
+
+The [RC5 audit](independent-audit-rc5.md) found stale decisions across metadata responses, consent prompts and active downloads. Check the authorized cache and reassess unapproved streaming cost after the metadata response. Check current network policy and permission before the download body. Retain measured usage even when the budget stops a transfer. A budget override cannot grant offline rights or enable metered downloads. These checks reduce stale decisions but cannot make browser requests and IndexedDB updates atomic. Browser connection hints may be missing.
+
 ## Offline integrity and retention
 
 The public app shell contains the allowlisted HTML, icons, manifest and bundled assets. Workbox scope follows the Pages base path. Revision keys select a build and SHA-384 checks verify newly fetched shell entries during installation. Tests exercise valid and mismatched updates. A compromised publisher can replace the worker and digests together. This does not authenticate first navigation or recheck every cache hit.

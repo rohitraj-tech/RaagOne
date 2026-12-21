@@ -14,6 +14,12 @@ The panel shows estimated consumption, remaining listening time and affordable v
 
 If an online variant exceeds the estimate, Data Passport checks for a lower compatible variant. It selects one automatically only with permission. Otherwise, users can choose a lower variant, explicitly override for one playback attempt, or cancel before RaagOne contacts the audio host. RaagOne pauses ordinary online playback near the estimated limit. Quality stays fixed for each playback attempt.
 
+## Lowering the budget during a download
+
+For transfers without an explicit override, the player checks the remaining allowance as it reads each chunk. If the outstanding file no longer fits the warning threshold, the reader stops and discards the incomplete copy. Payload already read stays in measured usage. Retry to review a new estimate or explicitly approve that transfer. An override ends with the transfer.
+
+Each measured byte replaces one reserved byte until the reservation reaches zero. For example, after reading 0.25 MB of a 1 MB file, 0.75 MB remains reserved. The file still accounts for 1 MB. Changes from other tabs can arrive late. During a transfer the reader checks saved preferences on the first chunk after each 500 ms refresh interval and again on the final chunk. Storage latency, buffering and chunks already in transit can delay enforcement.
+
 ## Measurements
 
 - **Estimated streaming** uses declared bitrate and observed playback progress. Seeking does not charge the skipped time. Browser read-ahead, retries, and other network overhead can differ from the estimate.
