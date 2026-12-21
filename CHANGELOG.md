@@ -6,6 +6,11 @@ Release tags use `vMAJOR.MINOR.PATCH`. Candidates add `-rc.N`. Versions follow [
 
 No changes recorded.
 
+## 0.1.0-rc.8 — 2026-12-21
+
+- Search for embeddable YouTube music by song or artist with a website-restricted YouTube Data API key.
+- Play a search result or pasted YouTube link in the visible YouTube player. Pasted links require no key.
+
 ## 0.1.0-rc.7 — 2026-12-21
 
 - Use an authorized copy saved during a playback metadata check, including when the host fails.

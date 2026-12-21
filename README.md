@@ -2,7 +2,7 @@
 
 RaagOne is a low-data music player for your own files and explicitly authorized audio. This noncommercial demo runs in the browser with React, TypeScript, Vite and IndexedDB. No account or application backend is required.
 
-**Release candidate [v0.1.0-rc.7](CHANGELOG.md)** · [RC7 verification](docs/release-verification-rc7.md) · [Deployment and rollback](docs/release.md) · [Contributing](CONTRIBUTING.md)
+**Release candidate [v0.1.0-rc.8](CHANGELOG.md)** · [YouTube search setup](docs/youtube-search.md) · [Deployment and rollback](docs/release.md) · [Contributing](CONTRIBUTING.md)
 
 ![Desktop dashboard playing a synthetic track, with the library, Data Passport and offline readiness](docs/screenshots/home.png)
 
