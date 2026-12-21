@@ -49,6 +49,10 @@ An open playback decision or native error may outlive the initial source selecti
 
 The [RC5 audit](independent-audit-rc5.md) found stale decisions across metadata responses, consent prompts and active downloads. Check the authorized cache and reassess unapproved streaming cost after the metadata response. Check current network policy and permission before the download body. Retain measured usage even when the budget stops a transfer. A budget override cannot grant offline rights or enable metered downloads. These checks reduce stale decisions but cannot make browser requests and IndexedDB updates atomic. Browser connection hints may be missing.
 
+## RC7 recovery and metadata retries
+
+A failed request can race a save or a permission change. Playback only uses a saved copy that passes the current catalog and Blob checks. Handoff recovery from an interrupted stream is local-only for the current lookup. Missing or broken copies cannot trigger a loop. Each download HEAD and the body request require current permission for the selected URL, type and bitrate. A request already sent cannot be recalled. See the [RC6 audit](independent-audit-rc6.md).
+
 ## Offline integrity and retention
 
 The public app shell contains the allowlisted HTML, icons, manifest and bundled assets. Workbox scope follows the Pages base path. Revision keys select a build and SHA-384 checks verify newly fetched shell entries during installation. Tests exercise valid and mismatched updates. A compromised publisher can replace the worker and digests together. This does not authenticate first navigation or recheck every cache hit.

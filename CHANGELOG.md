@@ -6,6 +6,12 @@ Release tags use `vMAJOR.MINOR.PATCH`. Candidates add `-rc.N`. Versions follow [
 
 No changes recorded.
 
+## 0.1.0-rc.7 — 2026-12-21
+
+- Use an authorized copy saved during a playback metadata check, including when the host fails.
+- Resume the current track from its saved copy after an interruption in Dead-Zone Handoff. If the copy is missing or fails, continue to the next offline option.
+- Check offline permission, source identity, network policy and cache settings before each download metadata attempt.
+
 ## 0.1.0-rc.6 — 2026-12-21
 
 - Stop an unapproved download if its remaining payload no longer fits the budget. Retain the measured partial usage and discard the partial file.
