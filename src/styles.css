@@ -799,6 +799,21 @@ p {
   margin-top: 16px;
 }
 
+.youtube-player {
+  width: 100%;
+  min-width: 200px;
+  min-height: 200px;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  border-radius: 8px;
+  background: #000;
+}
+
+[aria-label='YouTube results'],
+[aria-label='YouTube playback'] {
+  overflow-wrap: anywhere;
+}
+
 .online-form label:not(.online-consent),
 .online-quality {
   display: grid;

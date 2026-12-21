@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Icon } from '../../shared/components/Icon';
 import { EmptyTracks, TrackList } from '../library/TrackList';
 import type { Track } from '../player/model';
@@ -9,11 +9,13 @@ export function LibrarySearch({
   favorites,
   play,
   toggleFavorite,
+  children,
 }: {
   tracks: readonly Track[];
   favorites: readonly string[];
   play: (id: string) => void;
   toggleFavorite: (id: string) => void;
+  children?: ReactNode;
 }) {
   const [query, setQuery] = useState('');
   const term = query.trim().toLocaleLowerCase();
@@ -33,6 +35,7 @@ export function LibrarySearch({
           />
         </span>
       </label>
+      {children}
       <p className="muted" role="status">
         {matching.length} {matching.length === 1 ? 'track' : 'tracks'}
       </p>

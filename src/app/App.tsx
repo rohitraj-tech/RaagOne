@@ -32,6 +32,7 @@ import { PlayerControls } from '../features/player/PlayerControls';
 import type { Track } from '../features/player/model';
 import { PlaylistsView } from '../features/playlists/PlaylistsView';
 import { LibrarySearch } from '../features/search/LibrarySearch';
+import { YouTubeSearch } from '../features/search/YouTubeSearch';
 import { SettingsView } from '../features/settings/SettingsView';
 import type { Preferences } from '../features/settings/preferences';
 import { Icon, type IconName } from '../shared/components/Icon';
@@ -467,7 +468,9 @@ export function App({
               </section>
             )}
           {page.id === 'search' && (
-            <LibrarySearch tracks={tracks} {...listProps} />
+            <LibrarySearch tracks={tracks} {...listProps}>
+              <YouTubeSearch controller={controller} />
+            </LibrarySearch>
           )}
           {page.id === 'library' && (
             <section className="content-panel stack">

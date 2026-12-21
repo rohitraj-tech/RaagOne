@@ -24,7 +24,7 @@ export default defineConfig(({ command, mode, isPreview }) => {
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
-    "frame-src 'none'",
+    'frame-src https://www.youtube-nocookie.com/embed/',
     "worker-src 'self'",
     `connect-src 'self' ${mediaHosts}`,
     `media-src 'self' blob: ${mediaHosts}`,

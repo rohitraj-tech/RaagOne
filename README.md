@@ -18,6 +18,8 @@ RaagOne is a low-data music player for your own files and explicitly authorized 
 
 Both screenshots use synthetic audio and fictional tags. No music catalog is bundled. Please keep recordings, exported playlists and personal data out of this repository.
 
+Open **Search → Search on YouTube** to find music with a restricted YouTube Data API key or play a pasted YouTube link inside the app. See the [key setup and privacy notice](docs/youtube-search.md).
+
 <br clear="right">
 
 ## Security
