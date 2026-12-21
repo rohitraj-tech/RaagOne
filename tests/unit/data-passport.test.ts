@@ -248,6 +248,22 @@ describe('Data Passport playback decisions', () => {
       bytes: 200_000,
     });
     passport.respond('override');
-    await expect(download).resolves.toBeUndefined();
+    await expect(download).resolves.toBe(true);
+    await expect(passport.reviewDownload('Next', 10, signal())).resolves.toBe(
+      false,
+    );
+  });
+
+  it('counts each download byte once and keeps partial usage after a cut', () => {
+    const passport = makePassport();
+    passport.reserveDownload(1_000_000);
+    passport.recordMeasured(250_000);
+    expect(() => passport.checkDownloadBudget()).not.toThrow();
+    passport.configure({ ...preferences, budgetMb: 0 });
+    expect(() => passport.checkDownloadBudget()).toThrow('Download stopped');
+    passport.reserveDownload(0);
+    passport.flush();
+    expect(passport.getSnapshot().ledger.measuredBytes).toBe(250_000);
+    expect(passport.getSnapshot().reservedBytes).toBe(0);
   });
 });

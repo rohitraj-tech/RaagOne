@@ -195,13 +195,10 @@ export class OfflineCache {
     );
   }
 
-  private async transfer(
-    track: Track,
-    operation: AbortController,
-    transfer: Transfer,
+  private downloadLimit(
+    settings = defaultOfflineSettings,
+    expectedLength?: number,
   ) {
-    const settings =
-      (await this.store.readOfflineSettings()) ?? defaultOfflineSettings;
     if (isMetered(networkHints(navigator)) && !settings.allowMetered) {
       throw new Error(
         'Downloads are paused on cellular or data-saving connections. You can allow them in Settings.',
@@ -211,6 +208,19 @@ export class OfflineCache {
       throw new Error('Connect to the internet to download this track.');
     if (settings.limitMiB <= 0)
       throw new Error('Set a positive offline cache limit in Settings.');
+    const limit = Math.min(settings.limitMiB * mebibyte, maxDownloadBytes);
+    if (expectedLength !== undefined && expectedLength > limit)
+      throw new Error('This file exceeds the offline cache or per-file limit.');
+    return limit;
+  }
+
+  private async transfer(
+    track: Track,
+    operation: AbortController,
+    transfer: Transfer,
+  ) {
+    const initialSettings = await this.store.readOfflineSettings();
+    this.downloadLimit(initialSettings);
     const saved = await this.store.readTrack(track.id);
     operation.signal.throwIfAborted();
     if (saved?.online?.offlineAllowed !== true)
@@ -224,7 +234,6 @@ export class OfflineCache {
     if (!variant)
       throw new Error('No downloadable variant is supported by this browser.');
     let lastProgress = -Infinity;
-    const limit = Math.min(settings.limitMiB * mebibyte, maxDownloadBytes);
     this.passport.markNetwork();
     // A HEAD distinguishes unknown costs before the browser opens a body.
     const verified = await prepareOnlineAudio(
@@ -238,16 +247,21 @@ export class OfflineCache {
       },
     );
     const expectedLength = verified.byteLength;
-    if (expectedLength !== undefined && expectedLength > limit)
-      throw new Error('This file exceeds the offline cache or per-file limit.');
-    await this.passport.reviewDownload(
+    this.downloadLimit(initialSettings, expectedLength);
+    const preferences = await this.store.readPreferences();
+    operation.signal.throwIfAborted();
+    if (preferences) this.passport.configure(preferences);
+    const budgetOverride = await this.passport.reviewDownload(
       track.title,
       expectedLength,
       operation.signal,
     );
     // A budget decision can stay open while another tab revokes permission.
     // Recheck the selected URL, MIME and rate immediately before the GET.
-    const latest = await this.store.readTrack(track.id);
+    const [latest, settings] = await Promise.all([
+      this.store.readTrack(track.id),
+      this.store.readOfflineSettings(),
+    ]);
     operation.signal.throwIfAborted();
     if (
       latest?.id !== track.id ||
@@ -256,12 +270,30 @@ export class OfflineCache {
       !latest.online.variants.some((item) => matchingVariant(item, variant))
     )
       throw new Error('Offline permission was revoked or the source changed.');
+    // Approval covers the budget only. Connection and cache policy may
+    // have changed independently while the warning was open.
+    const limit = this.downloadLimit(settings, expectedLength);
     this.passport.reserveDownload(expectedLength ?? limit);
+    if (!budgetOverride) this.passport.checkDownloadBudget();
+    let nextRefresh = performance.now() + 500;
     const audio = await downloadAudio(variant, {
       signal: operation.signal,
       limit,
       ...(expectedLength === undefined ? {} : { expectedLength }),
-      onBytes: this.passport.recordMeasured,
+      onBytes: async (bytes, complete) => {
+        this.passport.recordMeasured(bytes);
+        if (budgetOverride) return;
+        // Check notifications on every chunk. Bound storage reads when a
+        // tab misses messages and check once more before publishing a copy.
+        if (complete || performance.now() >= nextRefresh) {
+          const saved = await this.store.readPreferences();
+          operation.signal.throwIfAborted();
+          if (saved) this.passport.configure(saved);
+          await this.passport.refreshUsage();
+          nextRefresh = performance.now() + 500;
+        }
+        this.passport.checkDownloadBudget();
+      },
       progress: (received, total) => {
         if (!received) this.passport.reserveDownload(total);
         const now = performance.now();

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
 import { LocalAudioLibrary } from './features/audio-sources/local-audio';
 import {
+  type AudioVariant,
   networkHints,
   prepareOnlineAudio,
   validateOnlineSource,
@@ -86,20 +87,14 @@ const controller = new AudioController(audio, {
     const connection = networkHints(navigator);
     const preferred = passport.choosePreferred(compatible, connection);
     if (!preferred) throw new SourceLoadError('unsupported');
-    const { variant, override } = await passport.chooseStream(
+    let selection = await passport.chooseStream(
       track.title,
       preferred,
       compatible,
       signal,
     );
-    signal.throwIfAborted();
-    // A budget prompt can remain open while another tab finishes saving
-    // the same track. Prefer that verified copy before contacting the host.
-    const newlySaved = await offline.resolve(track, signal);
-    if (newlySaved) return newlySaved;
-
     // Revalidate the selected variant at each network boundary.
-    async function verifySelection() {
+    async function verifySelection(variant: AudioVariant) {
       const latest = await storage.readTrack(track.id);
       signal.throwIfAborted();
       if (
@@ -109,22 +104,51 @@ const controller = new AudioController(audio, {
       )
         throw new SourceLoadError('remote-missing');
     }
-    const playable = await prepareOnlineAudio(
-      { ...source, variants: [variant] },
-      {
-        preset: 'auto',
-        connection,
-        canPlay,
-        signal,
-        appOrigin,
-        beforeRequest: async () => {
-          await verifySelection();
-          passport.markNetwork();
+    // A changed budget can only lower the bitrate. Each new URL needs
+    // its own HEAD, but approving the same URL must not repeat the request.
+    for (let attempt = 0; attempt < compatible.length; attempt++) {
+      signal.throwIfAborted();
+      const { variant } = selection;
+      const newlySaved = await offline.resolve(track, signal);
+      if (newlySaved) return newlySaved;
+      const playable = await prepareOnlineAudio(
+        { ...source, variants: [variant] },
+        {
+          preset: 'auto',
+          connection,
+          canPlay,
+          signal,
+          appOrigin,
+          beforeRequest: async () => {
+            await verifySelection(variant);
+            passport.markNetwork();
+          },
         },
-      },
-    );
-    await verifySelection();
-    return { ...playable, budgetOverride: override };
+      );
+      // A second tab can finish a download or lower the budget while the
+      // host responds. Check the copy first to avoid an unnecessary prompt.
+      const cached = await offline.resolve(track, signal);
+      if (cached) return cached;
+      if (!selection.override) {
+        const latest = await storage.readPreferences();
+        signal.throwIfAborted();
+        passport.configure(latest ?? defaultPreferences);
+        selection = await passport.chooseStream(
+          track.title,
+          variant,
+          compatible,
+          signal,
+        );
+        if (selection.variant !== variant) continue;
+        if (selection.override) {
+          const approvedCopy = await offline.resolve(track, signal);
+          if (approvedCopy) return approvedCopy;
+        }
+      }
+      await verifySelection(variant);
+      return { ...playable, budgetOverride: selection.override };
+    }
+    throw new SourceLoadError('data-budget');
   },
 });
 const lifecycle = new AbortController();

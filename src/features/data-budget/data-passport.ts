@@ -307,14 +307,25 @@ export class DataPassport {
     title: string,
     bytes: number | undefined,
     signal: AbortSignal,
-  ): Promise<void> {
+  ): Promise<boolean> {
     signal.throwIfAborted();
     if (this.state.settings.budgetPeriod !== 'session')
       await this.beforeNetwork(signal);
     if (bytes === undefined || bytes > this.warningAllowance()) {
       this.flush();
       await this.ask({ kind: 'download', title, bytes }, signal);
+      return true;
     }
+    return false;
+  }
+
+  // Measured bytes replace the reservation as the reader advances. The
+  // remaining allowance already includes the unfinished part of this file.
+  checkDownloadBudget(): void {
+    if (this.state.syncFailed || this.warningAllowance() < 0)
+      throw new Error(
+        'Download stopped. Review your data budget before trying again.',
+      );
   }
 
   choosePreferred(

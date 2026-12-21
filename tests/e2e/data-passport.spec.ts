@@ -207,6 +207,211 @@ test('offers a lower affordable bitrate and auto-adjusts only after the user per
   }
 });
 
+// Keep the metadata response pending while a second tab makes a real change.
+// Only the first HEAD is held. A changed bitrate must pass its own HEAD.
+for (const change of ['zero', 'missed', 'saved', 'lower'] as const) {
+  test(
+    'RC6 checks playback after HEAD: ' + change,
+    async ({ page, context }) => {
+      const host = await audioFixture({
+        latencyMs: 25,
+        bytesPerSecond: 650000,
+        durationSeconds: 12,
+      });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      try {
+        await page.goto('./#settings');
+        await page.getByLabel('Budget period').selectOption('daily');
+        await settings(page, 50);
+        if (change === 'lower')
+          await page.getByLabel('Online audio quality').selectOption('high');
+        await page.goto('./#library');
+        await addOnline(
+          page,
+          host.origin,
+          'Pending',
+          change === 'saved',
+          change === 'lower',
+        );
+        const other = await context.newPage();
+        if (change === 'missed')
+          await other.addInitScript(() =>
+            Object.defineProperty(window, 'BroadcastChannel', {
+              value: undefined,
+            }),
+          );
+        await other.goto('./#library');
+        await other.route(
+          host.origin + '/**',
+          async (route) => {
+            const response = await route.fetch();
+            await held;
+            await route.fulfill({ response });
+          },
+          { times: 1 },
+        );
+        await other
+          .getByRole('button', { name: 'Pending', exact: true })
+          .click();
+        await expect.poll(() => host.requests[0]?.method).toBe('HEAD');
+        if (change === 'saved') {
+          await page.getByRole('button', { name: 'Download Pending' }).click();
+          await expect(
+            page.getByText('Available offline', { exact: true }),
+          ).toBeVisible();
+        } else {
+          await settings(page, change === 'lower' ? 1 : 0, change === 'lower');
+        }
+        release();
+        if (change === 'zero' || change === 'missed') {
+          await expect(warning(other)).toContainText('0 MB available');
+          expect(host.requests.map((r) => r.method)).toEqual(['HEAD']);
+          await warning(other)
+            .getByRole('button', { name: 'Play anyway' })
+            .click();
+        }
+        await expect(player(other).getByRole('status')).toHaveText('Playing');
+        if (change === 'lower') {
+          expect(host.requests.map((r) => [r.method, r.path])).toEqual([
+            ['HEAD', '/high.wav'],
+            ['HEAD', '/economy.wav'],
+            ['GET', '/economy.wav'],
+          ]);
+        } else {
+          expect(host.requests.map((r) => r.method)).toEqual(
+            change === 'saved' ? ['HEAD', 'HEAD', 'GET'] : ['HEAD', 'GET'],
+          );
+        }
+      } finally {
+        release();
+        await host.close();
+      }
+    },
+  );
+}
+
+for (const mode of ['cellular', 'save-data', 'opt-out'] as const) {
+  test(
+    'RC6 rechecks metered policy after approval: ' + mode,
+    async ({ page, context }) => {
+      const host = await audioFixture({
+        latencyMs: 25,
+        bytesPerSecond: 650000,
+        durationSeconds: 12,
+      });
+      const setMetered = async (allowed: boolean) => {
+        await page.goto('./#settings');
+        const checkbox = page.getByLabel(
+          'Allow downloads over cellular or data-saving connections',
+        );
+        await checkbox.setChecked(allowed);
+        await page.getByRole('button', { name: 'Save cache settings' }).click();
+        await expect(
+          page.getByText('Offline storage settings saved.'),
+        ).toBeVisible();
+        await page.reload();
+        await expect(
+          page.getByRole('button', { name: 'Save cache settings' }),
+        ).toBeEnabled();
+        await expect(checkbox).toBeChecked({ checked: allowed });
+      };
+      try {
+        await page.goto('./#settings');
+        await settings(page, 0);
+        if (mode === 'opt-out') await setMetered(true);
+        await page.goto('./#library');
+        await addOnline(page, host.origin, 'Metered', true);
+        const other = await context.newPage();
+        await useUnmeteredConnection(other);
+        await other.goto('./#library');
+        const changeNetwork = () =>
+          other.evaluate((saver) => {
+            Object.defineProperty(navigator, 'connection', {
+              configurable: true,
+              value: {
+                type: saver ? 'wifi' : 'cellular',
+                effectiveType: '4g',
+                saveData: saver,
+              },
+            });
+          }, mode === 'save-data');
+        if (mode === 'opt-out') await changeNetwork();
+        await other.getByRole('button', { name: 'Download Metered' }).click();
+        await expect(warning(other)).toBeVisible();
+        if (mode === 'opt-out') await setMetered(false);
+        else await changeNetwork();
+        await warning(other)
+          .getByRole('button', { name: 'Download anyway' })
+          .click();
+        await expect(other.getByRole('alert')).toContainText(
+          'Downloads are paused',
+        );
+        expect(host.requests.map((r) => r.method)).toEqual(['HEAD']);
+      } finally {
+        await host.close();
+      }
+    },
+  );
+}
+
+for (const mode of ['same tab', 'second tab', 'missed message'] as const) {
+  test(
+    'RC6 stops an unapproved active download after budget cut: ' + mode,
+    async ({ page, context }) => {
+      const host = await audioFixture({ latencyMs: 25, bytesPerSecond: 48000 });
+      try {
+        await page.goto('./#settings');
+        await page.getByLabel('Budget period').selectOption('daily');
+        await settings(page, 50);
+        await page.goto('./#library');
+        await addOnline(page, host.origin, 'Running', true);
+        const downloader = mode === 'same tab' ? page : await context.newPage();
+        if (downloader !== page) {
+          await useUnmeteredConnection(downloader);
+          if (mode === 'missed message')
+            await downloader.addInitScript(() =>
+              Object.defineProperty(window, 'BroadcastChannel', {
+                value: undefined,
+              }),
+            );
+          await downloader.goto('./#library');
+        }
+        await downloader
+          .getByRole('button', { name: 'Download Running' })
+          .click();
+        await expect
+          .poll(() => host.requests[1]?.bytesWritten ?? 0)
+          .toBeGreaterThanOrEqual(16384);
+        await settings(page, 0);
+        await expect(downloader.getByRole('alert')).toContainText(
+          'Download stopped',
+        );
+        await expect.poll(() => host.requests[1]?.closed).toBe(true);
+        expect(host.requests[1]?.bytesWritten).toBeLessThan(336044);
+        await downloader.goto('./#library');
+        await downloader.reload();
+        await expect(
+          downloader.getByRole('button', { name: 'Download Running' }),
+        ).toBeVisible();
+        await expect(
+          downloader.getByText('Available offline', { exact: true }),
+        ).toHaveCount(0);
+        await downloader.goto('./#settings');
+        await expect(
+          downloader
+            .getByText('Measured download payload', { exact: true })
+            .locator('..'),
+        ).toContainText(/0\.\d*[1-9]\d* MB/);
+      } finally {
+        await host.close();
+      }
+    },
+  );
+}
+
 for (const disconnect of [false, true]) {
   test(
     'RC5 prefers a copy saved during budget approval ' +

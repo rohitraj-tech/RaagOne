@@ -18,7 +18,7 @@ export async function downloadAudio(
     signal: AbortSignal;
     progress: (received: number, total: number) => void;
     expectedLength?: number;
-    onBytes?: (bytes: number) => void;
+    onBytes?: (bytes: number, complete: boolean) => void | Promise<void>;
     request?: typeof fetch;
   },
 ): Promise<Blob> {
@@ -72,7 +72,8 @@ export async function downloadAudio(
         if (done) break;
         renewDeadline();
         received += value.byteLength;
-        onBytes?.(value.byteLength);
+        await onBytes?.(value.byteLength, received === total);
+        combined.throwIfAborted();
         if (received > total)
           throw new Error('The download exceeded the announced file size.');
         // Retain only bounded file bytes and never publish a Blob before EOF.

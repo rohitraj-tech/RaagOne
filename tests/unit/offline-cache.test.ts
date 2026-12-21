@@ -56,6 +56,37 @@ describe('offline download assembly', () => {
     },
   );
 
+  it('cancels the reader if the budget check rejects the last chunk', async () => {
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2]));
+        controller.enqueue(new Uint8Array([3, 4]));
+      },
+      cancel,
+    });
+    const response = new Response(stream, {
+      headers: { 'Content-Type': 'audio/wav', 'Content-Length': '4' },
+    });
+    const onBytes = vi.fn(async (_bytes: number, complete: boolean) => {
+      if (complete) throw new Error('Budget changed');
+    });
+    await expect(
+      downloadAudio(variant, {
+        limit: 4,
+        signal: new AbortController().signal,
+        request: vi.fn<typeof fetch>().mockResolvedValue(response),
+        progress: vi.fn(),
+        onBytes,
+      }),
+    ).rejects.toThrow('Budget changed');
+    expect(onBytes.mock.calls).toEqual([
+      [2, false],
+      [2, true],
+    ]);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it('returns no Blob when cancellation arrives after partial progress', async () => {
     const operation = new AbortController();
     const stream = new ReadableStream<Uint8Array>({
