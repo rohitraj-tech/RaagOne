@@ -169,6 +169,7 @@ export async function prepareOnlineAudio(
     signal: AbortSignal;
     appOrigin: string;
     beforeRequest?: () => Promise<void>;
+    resolveSaved?: () => Promise<AudioSource | null>;
     fetcher?: typeof fetch;
     timeoutMs?: number;
   },
@@ -195,7 +196,7 @@ export async function prepareOnlineAudio(
       await options.beforeRequest();
       options.signal.throwIfAborted();
     }
-    let response: Response;
+    let response: Response | undefined;
     try {
       response = await request(variant.url, {
         method: 'HEAD',
@@ -209,11 +210,17 @@ export async function prepareOnlineAudio(
         ]),
       });
     } catch {
-      options.signal.throwIfAborted();
-      if (attempt === 0) continue;
-      throw new SourceLoadError('network');
+      // A network failure can race a successful save. Check for that copy
+      // before retrying. Cancellation still takes priority below.
     }
     options.signal.throwIfAborted();
+    if (options.resolveSaved) {
+      const saved = await options.resolveSaved();
+      if (options.signal.aborted) saved?.release();
+      options.signal.throwIfAborted();
+      if (saved) return saved;
+    }
+    if (!response) continue;
     if (response.ok) {
       const actual = response.headers.get('content-type') ?? '';
       if (

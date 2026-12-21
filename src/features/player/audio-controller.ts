@@ -503,7 +503,7 @@ export class AudioController {
     play: boolean,
     position = this.state.handoff.deferred.find(({ id }) => id === track.id)
       ?.position ?? 0,
-    retry = false,
+    recovery?: 'retry' | 'offline',
   ): Promise<void> {
     const version = ++this.sourceVersion;
     this.cancelPlay();
@@ -526,8 +526,10 @@ export class AudioController {
     this.sourceRequest = request;
     try {
       const offlineOnly =
-        this.state.handoff.enabled &&
-        (this.state.handoff.offlineOnly || this.options.isOnline?.() === false);
+        recovery === 'offline' ||
+        (this.state.handoff.enabled &&
+          (this.state.handoff.offlineOnly ||
+            this.options.isOnline?.() === false));
       const resolve = offlineOnly
         ? this.options.resolveOffline
         : this.options.resolveSource;
@@ -543,7 +545,7 @@ export class AudioController {
       }
 
       this.source = source;
-      this.retriedMedia = retry;
+      this.retriedMedia = recovery === 'retry';
       this.update({ bitrateKbps: source.bitrateKbps ?? null });
       this.installSource(source);
       if (this.wantsPlayback) this.startPlayback();
@@ -688,7 +690,7 @@ export class AudioController {
     }
     // A retry is a new request. Reuse the cancellable load path to check
     // deletion, offline availability and budget again before any transfer.
-    void this.loadTrack(track, true, this.readPosition(), true);
+    void this.loadTrack(track, true, this.readPosition(), 'retry');
   }
 
   private skip(direction: 1 | -1, automatic = false): void {
@@ -934,6 +936,14 @@ export class AudioController {
         issue === 'unsupported' ||
         issue === 'unavailable')
     ) {
+      // A stream can become available offline while it plays. Retain its
+      // position and try only the local resolver before deferring the track.
+      // A missing result clears the source and a Blob has no bitrate, so
+      // neither failure can recursively reopen the same copy.
+      if (this.source?.bitrateKbps !== undefined) {
+        void this.loadTrack(failed, true, position, 'offline');
+        return;
+      }
       const nextHandoff = deferOfflineFailure(handoff, failed, position);
       this.update({ handoff: nextHandoff });
       const blocked = new Set([

@@ -43,6 +43,92 @@ async function travel(page: Page) {
   await nav(page).getByRole('link', { name: 'Travel', exact: true }).click();
 }
 
+test('RC7 resumes the current saved copy after a real interruption in Handoff', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(60000);
+  const host = await audioFixture({
+    latencyMs: 10,
+    bytesPerSecond: 2 * 1024 * 1024,
+    durationSeconds: 42,
+    stallRangeAfterBytes: 393216,
+  });
+  try {
+    await useUnmeteredConnection(page);
+    await page.addInitScript(() => {
+      window.Audio = new Proxy(window.Audio, {
+        construct(target, args) {
+          const audio: HTMLAudioElement = Reflect.construct(target, args);
+          Object.defineProperty(window, 'handoffAudio', {
+            value: audio,
+            configurable: true,
+          });
+          return audio;
+        },
+      });
+    });
+    await page.goto('./#library');
+    await addOnline(page, host.origin, 'Current', true, 'high');
+    await travel(page);
+    await page.getByRole('button', { name: 'Enable handoff' }).click();
+    await player(page)
+      .getByRole('button', { name: 'Play', exact: true })
+      .click();
+    await expect(player(page).getByRole('status')).toHaveText('Playing');
+    await page
+      .getByRole('button', { name: 'Download Current', exact: true })
+      .click();
+    await page.goto('./#library');
+    await expect(
+      page.getByText('Available offline', { exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    const playback = () =>
+      page.evaluate(() => {
+        if (
+          !('handoffAudio' in window) ||
+          !(window.handoffAudio instanceof HTMLAudioElement)
+        )
+          throw new Error('The playback element was not created');
+        const audio = window.handoffAudio;
+        return {
+          local: audio.currentSrc.startsWith('blob:'),
+          position: audio.currentTime,
+        };
+      });
+    const before = await playback();
+    expect(before.local).toBe(false);
+    expect(before.position).toBeGreaterThan(0);
+    await context.setOffline(true);
+    host.interruptMedia();
+    await expect
+      .poll(
+        async () =>
+          (await playback()).local ||
+          (await player(page).getByRole('status').innerText()).includes(
+            'No offline',
+          ),
+        { timeout: 35000 },
+      )
+      .toBe(true);
+    await expect(player(page).getByRole('status')).toHaveText('Playing');
+    const after = await playback();
+    expect(after.local).toBe(true);
+    expect(after.position).toBeGreaterThanOrEqual(before.position);
+    await expect(
+      page.getByRole('region', { name: 'Handoff status' }),
+    ).toHaveCount(0);
+    expect(host.requests.map((r) => r.method)).toEqual([
+      'HEAD',
+      'GET',
+      'HEAD',
+      'GET',
+    ]);
+  } finally {
+    await host.close();
+  }
+});
+
 test('defers interrupted and unavailable streams, keeps a saved copy playing, and restores only on request', async ({
   page,
   context,

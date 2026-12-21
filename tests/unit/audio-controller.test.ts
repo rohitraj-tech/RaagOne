@@ -168,6 +168,106 @@ describe('audio controller state machine', () => {
     expect(live).toBe(0);
   });
 
+  it('uses the current saved copy once, then skips a broken Blob without looping', async () => {
+    const copy = { url: 'blob:current', release: vi.fn() };
+    const resolveOffline = vi.fn(async ({ id }: { id: string }) =>
+      id === 'current' ? copy : { url: 'blob:next', release: vi.fn() },
+    );
+    const { controller, media, resolveSource, state } = setup(
+      undefined,
+      undefined,
+      { resolveOffline },
+    );
+    resolveSource.mockResolvedValueOnce({
+      url: 'https://audio.example/current',
+      bitrateKbps: 64,
+      release: vi.fn(),
+    });
+    controller.enqueue([
+      {
+        id: 'current',
+        title: 'Current',
+        online: { authorization: 'user-confirmed', variants: [] },
+      },
+      { id: 'next', title: 'Next' },
+    ]);
+    controller.setHandoff(true);
+    controller.play();
+    await settle();
+    media.ready();
+    media.currentTime = 16;
+    media.error = { code: 2 };
+    media.emit('error');
+    await settle();
+    media.ready();
+    expect(media.src).toBe('blob:current');
+    expect(media.currentTime).toBe(16);
+    expect(state()).toMatchObject({
+      phase: 'playing',
+      currentId: 'current',
+      order: ['current', 'next'],
+      handoff: { deferred: [] },
+    });
+    media.error = { code: 3 };
+    media.emit('error');
+    await settle();
+    media.ready();
+    expect(media.src).toBe('blob:next');
+    expect(copy.release).toHaveBeenCalledOnce();
+    expect(resolveOffline.mock.calls.map(([track]) => track.id)).toEqual([
+      'current',
+      'next',
+    ]);
+    expect(resolveSource).toHaveBeenCalledOnce();
+    expect(state().handoff.deferred).toEqual([{ id: 'current', position: 16 }]);
+    controller.dispose();
+  });
+
+  it.each(['switch', 'pause'] as const)(
+    'discards delayed Handoff recovery on %s',
+    async (action) => {
+      const pending = deferred<AudioSource | null>();
+      const resolveOffline = vi.fn(() => pending.promise);
+      const { controller, media, source, resolveSource, state } = setup(
+        undefined,
+        undefined,
+        { resolveOffline },
+      );
+      resolveSource.mockResolvedValueOnce({
+        url: 'https://audio.example/current',
+        bitrateKbps: 64,
+        release: vi.fn(),
+      });
+      controller.enqueue([
+        {
+          id: 'remote',
+          title: 'Remote',
+          online: { authorization: 'user-confirmed', variants: [] },
+        },
+        ...tracks,
+      ]);
+      controller.setHandoff(true);
+      controller.play();
+      await settle();
+      media.ready();
+      media.currentTime = 9;
+      media.error = { code: 2 };
+      media.emit('error');
+      expect(resolveOffline).toHaveBeenCalledOnce();
+      if (action === 'pause') controller.pause();
+      else controller.select('b');
+      const late = source('late');
+      pending.resolve(late);
+      await settle();
+      expect(late.release).toHaveBeenCalledOnce();
+      expect(state().handoff.deferred).toEqual([]);
+      if (action === 'pause')
+        expect(state()).toMatchObject({ phase: 'paused', position: 9 });
+      else expect(media.src).toBe('blob:b');
+      controller.dispose();
+    },
+  );
+
   it('keeps buffered playback after an offline hint and switches only after a media failure', async () => {
     let onlineNow = true;
     const resolveOffline = vi.fn(async ({ id }: { id: string }) =>

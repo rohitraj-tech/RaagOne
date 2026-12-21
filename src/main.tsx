@@ -119,16 +119,16 @@ const controller = new AudioController(audio, {
           canPlay,
           signal,
           appOrigin,
+          // A download can finish while the host is unavailable. Check before
+          // retrying a HEAD, reporting its failure or opening a media body.
+          resolveSaved: () => offline.resolve(track, signal),
           beforeRequest: async () => {
             await verifySelection(variant);
             passport.markNetwork();
           },
         },
       );
-      // A second tab can finish a download or lower the budget while the
-      // host responds. Check the copy first to avoid an unnecessary prompt.
-      const cached = await offline.resolve(track, signal);
-      if (cached) return cached;
+      if (playable.bitrateKbps === undefined) return playable;
       if (!selection.override) {
         const latest = await storage.readPreferences();
         signal.throwIfAborted();

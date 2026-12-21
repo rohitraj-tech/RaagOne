@@ -46,6 +46,154 @@ async function deleteOnline(page: Page, title: string) {
   await expect(remove).toHaveCount(0);
 }
 
+for (const mode of ['ordinary', 'handoff', 'missing', 'revoked'] as const) {
+  test(
+    'RC7 saved playback during failed HEAD: ' + mode,
+    async ({ page, context }) => {
+      const host = await audioFixture({
+        latencyMs: 10,
+        bytesPerSecond: 650000,
+        durationSeconds: 12,
+      });
+      try {
+        await useUnmeteredConnection(page);
+        await page.goto('./#library');
+        await source(page, host.origin, 'Pending');
+        const other = await context.newPage();
+        await useUnmeteredConnection(other);
+        await other.goto('./#library');
+        if (mode !== 'ordinary') {
+          await other.goto('./#travel');
+          await other.getByRole('button', { name: 'Enable handoff' }).click();
+          await other.goto('./#library');
+        }
+        const gate = await holdFirstHead(
+          other,
+          host.origin,
+          mode === 'missing' || mode === 'revoked' ? 404 : 503,
+        );
+        try {
+          await other
+            .getByRole('button', { name: 'Pending', exact: true })
+            .click();
+          await expect.poll(() => host.requests[0]?.method).toBe('HEAD');
+          await start(page, 'Pending');
+          const indicator = other.getByText('Available offline', {
+            exact: true,
+          });
+          await expect(indicator).toBeVisible();
+          if (mode === 'revoked') {
+            await page.getByLabel('Permission to save Pending offline').click();
+            await expect(indicator).toHaveCount(0);
+          }
+        } finally {
+          gate();
+        }
+        const status = other.locator('.player [role=status]');
+        if (mode === 'revoked') {
+          await expect(status).toHaveText(
+            'No offline tracks remain in this queue.',
+          );
+          expect(host.requests.filter((r) => r.method === 'GET')).toHaveLength(
+            1,
+          );
+        } else {
+          await expect(status).toHaveText('Playing');
+          expect(host.requests.map((r) => r.method)).toEqual([
+            'HEAD',
+            'HEAD',
+            'GET',
+          ]);
+        }
+      } finally {
+        await host.close();
+      }
+    },
+  );
+}
+
+for (const change of ['deleted', 'revoked', 'metered', 'allowed'] as const) {
+  test(
+    'RC7 checks download policy before HEAD retry: ' + change,
+    async ({ page, context }) => {
+      const host = await audioFixture({
+        latencyMs: 10,
+        bytesPerSecond: 650000,
+        durationSeconds: 12,
+      });
+      try {
+        await useUnmeteredConnection(page);
+        await page.goto('./#library');
+        await source(page, host.origin, 'Retry');
+        const other = await context.newPage();
+        await useUnmeteredConnection(other);
+        await other.addInitScript(() =>
+          Object.defineProperty(window, 'BroadcastChannel', {
+            value: undefined,
+          }),
+        );
+        await other.goto('./#library');
+        const release = await holdFirstHead(other, host.origin, 503);
+        try {
+          await start(other, 'Retry');
+          await expect.poll(() => host.requests[0]?.method).toBe('HEAD');
+          if (change === 'deleted') await deleteOnline(page, 'Retry');
+          if (change === 'revoked') {
+            const consent = page.getByLabel('Permission to save Retry offline');
+            await consent.click();
+            await expect(consent).not.toBeChecked();
+          }
+          if (change === 'metered')
+            await other.evaluate(() => {
+              Object.defineProperty(navigator, 'connection', {
+                configurable: true,
+                value: { type: 'cellular', effectiveType: '4g' },
+              });
+            });
+        } finally {
+          release();
+        }
+        if (change === 'allowed') {
+          await expect(
+            other.getByText('Available offline', { exact: true }),
+          ).toBeVisible();
+          expect(host.requests.map((r) => r.method)).toEqual([
+            'HEAD',
+            'HEAD',
+            'GET',
+          ]);
+        } else {
+          await expect(other.getByRole('alert')).toContainText(
+            change === 'metered' ? 'Downloads are paused' : 'permission',
+          );
+          expect(host.requests.map((r) => r.method)).toEqual(['HEAD']);
+        }
+      } finally {
+        await host.close();
+      }
+    },
+  );
+}
+
+// Hold only the first metadata response. Further requests hit the real fixture
+// and are visible in its log, including a retry that should have been blocked.
+async function holdFirstHead(page: Page, origin: string, status: number) {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    origin + '/**',
+    async (route) => {
+      const response = await route.fetch();
+      await pending;
+      await route.fulfill({ response, status });
+    },
+    { times: 1 },
+  );
+  return release;
+}
+
 for (const slow of [false, true]) {
   test(
     'RC5 revalidates a removed track before a ' +

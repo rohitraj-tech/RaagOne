@@ -94,12 +94,14 @@ export async function audioFixture({
   durationSeconds = 42,
   unknownHead = false,
   interruptAfterBytes,
+  stallRangeAfterBytes,
 }: {
   latencyMs: number;
   bytesPerSecond: number;
   durationSeconds?: number;
   unknownHead?: boolean;
   interruptAfterBytes?: number;
+  stallRangeAfterBytes?: number;
 }) {
   const sounds = new Map([
     ['/economy.wav', wav(8000, 8, durationSeconds)],
@@ -157,6 +159,13 @@ export async function audioFixture({
       }
       function send(offset: number, target: ServerResponse) {
         if (target.destroyed || !data) return;
+        // Leave native playback open while an explicit full-file save completes.
+        if (
+          range &&
+          stallRangeAfterBytes !== undefined &&
+          entry.bytesWritten >= stallRangeAfterBytes
+        )
+          return;
         if (
           interruptAfterBytes !== undefined &&
           entry.bytesWritten >= interruptAfterBytes

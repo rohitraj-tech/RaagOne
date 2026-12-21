@@ -219,8 +219,6 @@ export class OfflineCache {
     operation: AbortController,
     transfer: Transfer,
   ) {
-    const initialSettings = await this.store.readOfflineSettings();
-    this.downloadLimit(initialSettings);
     const saved = await this.store.readTrack(track.id);
     operation.signal.throwIfAborted();
     if (saved?.online?.offlineAllowed !== true)
@@ -233,8 +231,26 @@ export class OfflineCache {
     const variant = chooseVariant(source.variants, 'saver', this.canPlay);
     if (!variant)
       throw new Error('No downloadable variant is supported by this browser.');
+    // Notifications can be missed while a HEAD or a consent prompt is open.
+    // Every attempt must still match the authorized URL, MIME type and rate.
+    const checkRequest = async (expectedLength?: number) => {
+      const [latest, settings] = await Promise.all([
+        this.store.readTrack(track.id),
+        this.store.readOfflineSettings(),
+      ]);
+      operation.signal.throwIfAborted();
+      if (
+        latest?.id !== track.id ||
+        latest.online?.authorization !== 'user-confirmed' ||
+        latest.online.offlineAllowed !== true ||
+        !latest.online.variants.some((item) => matchingVariant(item, variant))
+      )
+        throw new Error(
+          'Offline permission was revoked or the source changed.',
+        );
+      return this.downloadLimit(settings, expectedLength);
+    };
     let lastProgress = -Infinity;
-    this.passport.markNetwork();
     // A HEAD distinguishes unknown costs before the browser opens a body.
     const verified = await prepareOnlineAudio(
       { ...source, variants: [variant] },
@@ -244,10 +260,14 @@ export class OfflineCache {
         canPlay: this.canPlay,
         signal: operation.signal,
         appOrigin: window.location.origin,
+        beforeRequest: async () => {
+          await checkRequest();
+          this.passport.markNetwork();
+        },
       },
     );
     const expectedLength = verified.byteLength;
-    this.downloadLimit(initialSettings, expectedLength);
+    await checkRequest(expectedLength);
     const preferences = await this.store.readPreferences();
     operation.signal.throwIfAborted();
     if (preferences) this.passport.configure(preferences);
@@ -256,23 +276,8 @@ export class OfflineCache {
       expectedLength,
       operation.signal,
     );
-    // A budget decision can stay open while another tab revokes permission.
-    // Recheck the selected URL, MIME and rate immediately before the GET.
-    const [latest, settings] = await Promise.all([
-      this.store.readTrack(track.id),
-      this.store.readOfflineSettings(),
-    ]);
-    operation.signal.throwIfAborted();
-    if (
-      latest?.id !== track.id ||
-      latest.online?.authorization !== 'user-confirmed' ||
-      latest.online.offlineAllowed !== true ||
-      !latest.online.variants.some((item) => matchingVariant(item, variant))
-    )
-      throw new Error('Offline permission was revoked or the source changed.');
-    // Approval covers the budget only. Connection and cache policy may
-    // have changed independently while the warning was open.
-    const limit = this.downloadLimit(settings, expectedLength);
+    // Approval overrides only the budget, never the source or network policy.
+    const limit = await checkRequest(expectedLength);
     this.passport.reserveDownload(expectedLength ?? limit);
     if (!budgetOverride) this.passport.checkDownloadBudget();
     let nextRefresh = performance.now() + 500;

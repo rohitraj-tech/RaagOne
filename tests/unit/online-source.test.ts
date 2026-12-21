@@ -147,6 +147,68 @@ describe('online source authorization and selection', () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    'network',
+    'timeout',
+    'not found',
+    'unavailable',
+    'unsupported',
+    'success',
+  ])('prefers a saved copy when HEAD finishes with %s', async (outcome) => {
+    const request = vi.fn<typeof fetch>();
+    if (outcome === 'network' || outcome === 'timeout')
+      request.mockRejectedValue(
+        new DOMException(
+          'Request failed',
+          outcome === 'timeout' ? 'TimeoutError' : 'NetworkError',
+        ),
+      );
+    else
+      request.mockResolvedValue(
+        new Response(null, {
+          status:
+            outcome === 'unavailable'
+              ? 503
+              : outcome === 'not found'
+                ? 404
+                : 200,
+          headers: {
+            'Content-Type':
+              outcome === 'unsupported' ? 'text/plain' : 'audio/mpeg',
+          },
+        }),
+      );
+    const copy = { url: 'blob:saved', release: vi.fn() };
+    const saved = vi.fn(async () => copy);
+    await expect(
+      prepareOnlineAudio(validateOnlineSource(variants, true, appOrigin), {
+        ...options(request),
+        resolveSaved: saved,
+      }),
+    ).resolves.toBe(copy);
+    expect(saved).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it('releases a saved source if the track changes during the lookup', async () => {
+    const operation = new AbortController();
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(null, { status: 503 }));
+    const copy = { url: 'blob:obsolete', release: vi.fn() };
+    await expect(
+      prepareOnlineAudio(validateOnlineSource(variants, true, appOrigin), {
+        ...options(request, operation.signal),
+        resolveSaved: async () => {
+          operation.abort();
+          return copy;
+        },
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(copy.release).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledOnce();
+  });
+
   it('checks permission again before retrying a transient response', async () => {
     const request = vi
       .fn<typeof fetch>()
